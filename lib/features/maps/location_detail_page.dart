@@ -7,7 +7,8 @@ import '../community/demo_pages.dart';
 
 class LocationDetailPage extends StatelessWidget {
   final Restaurant? restaurant;
-  const LocationDetailPage({super.key, this.restaurant});
+  final VoidCallback? onRoute;
+  const LocationDetailPage({super.key, this.restaurant, this.onRoute});
   @override
   Widget build(BuildContext context) {
     final item = restaurant ?? dummyRestaurants.first;
@@ -16,17 +17,9 @@ class LocationDetailPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 112),
         children: [
-          Container(
-            height: 160,
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF2E6),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Icon(
-              Icons.restaurant_menu,
-              size: 64,
-              color: Colors.orange,
-            ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Image.asset(item.imageUrl, height: 180, fit: BoxFit.cover),
           ),
           const SizedBox(height: 20),
           Text(
@@ -61,7 +54,7 @@ class LocationDetailPage extends StatelessWidget {
           const SizedBox(height: 16),
           RouteChoices(
             restaurant: item,
-            onRoute: () => MainScaffold.showRoute(context, item),
+            onRoute: onRoute ?? () => MainScaffold.showRoute(context, item),
           ),
           OutlinedButton.icon(
             onPressed: () => showSuccess(

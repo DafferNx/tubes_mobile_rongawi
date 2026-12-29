@@ -69,6 +69,14 @@ class MainScaffold extends StatefulWidget {
 
 class _MainScaffoldState extends State<MainScaffold> {
   int _selectedIndex = 0;
+  // Nested navigators keep inactive tabs mounted, including GPS listeners.
+  final _mapActive = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _mapActive.dispose();
+    super.dispose();
+  }
   Restaurant? _mapDestination;
   final _searchKey = GlobalKey<SearchPageState>();
 
@@ -77,6 +85,7 @@ class _MainScaffoldState extends State<MainScaffold> {
     _navigatorKeys[index].currentState?.popUntil((route) => route.isFirst);
     setState(() {
       _selectedIndex = index;
+      _mapActive.value = index == 2;
       _visitedTabs.add(index);
     });
   }
@@ -90,6 +99,7 @@ class _MainScaffoldState extends State<MainScaffold> {
       _mapDestination = place;
       _navigatorKeys[2] = GlobalKey<NavigatorState>();
       _selectedIndex = 2;
+      _mapActive.value = true;
       _visitedTabs.add(2);
     });
   }
@@ -98,7 +108,11 @@ class _MainScaffoldState extends State<MainScaffold> {
     final pages = [
       const HomePage(),
       SearchPage(key: _searchKey),
-      MapsPage(initialRestaurant: _mapDestination),
+      ValueListenableBuilder<bool>(
+        valueListenable: _mapActive,
+        builder: (_, active, _) =>
+            MapsPage(initialRestaurant: _mapDestination, active: active),
+      ),
       const FavoritesPage(),
       const ProfilePage(),
     ];
@@ -287,6 +301,7 @@ class _MainScaffoldState extends State<MainScaffold> {
                                               }
                                               setState(() {
                                                 _selectedIndex = index;
+                                                _mapActive.value = index == 2;
                                                 _visitedTabs.add(index);
                                               });
                                             },
