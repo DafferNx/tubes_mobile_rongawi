@@ -1,991 +1,1522 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import 'location_detail_page.dart';
 import '../../core/widgets/route_choices.dart';
-
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
+import 'directions.dart';
+import 'location_detail_page.dart';
+import 'map_panel.dart';
+import 'route_panel.dart';
 
-// Palet halaman Maps: satu aksen, teks utama, dan teks pendukung.
-const _accent = Color(0xFFEF6C00);
-const _ink = Color(0xFF252B29);
-const _muted = Color(0xFF6D7571);
-const _soft = Color(0xFFFFF2E6);
-const _line = Color(0xFFE5E9E6);
+const _accent = Color(0xfff57609);
 
-/// Peta dan rute ilustrasi: seluruh data lokal, tanpa API atau GPS.
 class MapsPage extends StatefulWidget {
   final Restaurant? initialRestaurant;
-  const MapsPage({super.key, this.initialRestaurant});
+  final bool active;
+  const MapsPage({super.key, this.initialRestaurant, this.active = true});
   @override
   State<MapsPage> createState() => _MapsPageState();
 }
 
 class _MapsPageState extends State<MapsPage> {
-  String category = 'Semua', query = '', vehicle = 'Motor';
-  bool nearby = false, direction = false, started = false;
-  Restaurant selected = dummyRestaurants.first;
+  final map = MapController();
+  final client = http.Client();
+  final sheet = DraggableScrollableController();
+  final search = TextEditingController();
+  double extent = .46;
+  Color get surface => Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xff202124)
+      : Colors.white;
+  Color get muted => Theme.of(context).brightness == Brightness.dark
+      ? Colors.white70
+      : const Color(0xff687282);
+  Color get line => Theme.of(context).dividerColor.withValues(alpha: .14);
+  StreamSubscription<Position>? tracking;
+  StreamSubscription<Position>? measuring;
+  double? accuracy;
+  DateTime? lastFix;
+  bool simulated = false, estimating = false;
+  bool virtualDevice = false;
+  Map<String, Estimate> estimates = {};
+  int batch = 0;
+  Timer? estimateTimer;
+  String get originLabel => manual
+      ? 'Titik pilihan'
+      : virtualDevice || simulated
+      ? 'Lokasi simulasi'
+      : 'GPS ±${accuracy?.ceil() ?? 0} m';
+  Restaurant? target;
+  LatLng? origin;
+  bool manual = false, locating = false, loading = false;
+  String? error;
+  Travel mode = Travel.motor;
+  Directions? route;
+  int request = 0, fix = 0, step = 0;
+  String query = '', category = 'Semua';
+  bool get following => tracking != null;
+  LatLng? get destination => pins[target?.name];
+  String tr(String id, String en, [String? su]) =>
+      UserProfileData.tr(id, en, su);
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialRestaurant != null) {
-      selected = widget.initialRestaurant!;
-      direction = true;
+    target = widget.initialRestaurant;
+    checkLocationSource();
+    refreshIfAllowed();
+  }
+
+  Future<void> checkLocationSource() async {
+    const channel = OptionalMethodChannel('rongawi/maps');
+    final virtual = await channel.invokeMethod<bool>('isVirtualDevice');
+    if (mounted && virtual == true) setState(() => virtualDevice = true);
+  }
+
+  Future<void> refreshIfAllowed() async {
+    final id = fix;
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (mounted &&
+          widget.active &&
+          id == fix &&
+          !manual &&
+          !locating &&
+          (permission == LocationPermission.always ||
+              permission == LocationPermission.whileInUse)) {
+        await locate();
+      }
+    } catch (_) {
+      // Manual selection is still available on devices without a GPS service.
     }
   }
 
-  bool get _isDark => UserProfileData.isDarkMode;
-  String _tr(String id, String en, [String? su]) =>
-      UserProfileData.tr(id, en, su);
-
-  static const positions = [
-    Offset(.64, .30),
-    Offset(.25, .51),
-    Offset(.73, .64),
-    Offset(.28, .24),
-    Offset(.44, .76),
-    Offset(.80, .44),
-  ];
-
-  double distance(Restaurant item) =>
-      double.parse(item.distance.split(' ').first);
-  List<Restaurant> get places {
-    final items = dummyRestaurants
-        .where(
-          (r) =>
-              (category == 'Semua' || r.category == category) &&
-              '${r.name} ${r.location}'.toLowerCase().contains(
-                query.toLowerCase(),
-              ),
-        )
-        .toList();
-    items.sort((a, b) => distance(a).compareTo(distance(b)));
-    return items;
+  @override
+  void didUpdateWidget(MapsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active && oldWidget.active) {
+      stopTracking();
+      measuring?.cancel();
+      fix++;
+      locating = false;
+    } else if (widget.active && !oldWidget.active && !manual) {
+      refreshIfAllowed();
+    }
   }
 
-  void preview(Restaurant item) => setState(() {
-    selected = item;
-    direction = true;
-    nearby = false;
-    started = false;
-  });
+  void stopTracking() {
+    tracking?.cancel();
+    tracking = null;
+  }
+
+  @override
+  void dispose() {
+    stopTracking();
+    measuring?.cancel();
+    estimateTimer?.cancel();
+    client.close();
+    sheet.dispose();
+    search.dispose();
+    map.dispose();
+    super.dispose();
+  }
+
+  void resetRoute() {
+    request++;
+    stopTracking();
+    loading = false;
+    route = null;
+    step = 0;
+    error = null;
+  }
+
+  void select(Restaurant? item) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      resetRoute();
+      target = item;
+      extent = .46;
+    });
+    if (item == null) {
+      if (origin != null) refreshEstimates();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && target == null) fit(pins.values.toList());
+      });
+    } else if (destination != null) {
+      map.move(destination!, 16);
+      if (origin != null) {
+        if (!manual &&
+            lastFix != null &&
+            DateTime.now().difference(lastFix!).inSeconds > 60) {
+          locate();
+        } else {
+          calculate();
+        }
+      }
+    }
+  }
+
+  void fit(List<LatLng> points) {
+    if (points.isEmpty) return;
+    if (points.length == 1) {
+      map.move(points.first, 16);
+      return;
+    }
+    map.fitCamera(
+      CameraFit.coordinates(
+        coordinates: points,
+        padding: fitPadding,
+        maxZoom: 17,
+      ),
+    );
+  }
+
+  void refreshEstimates() {
+    final start = origin, travel = mode;
+    final id = ++batch;
+    estimateTimer?.cancel();
+    if (start == null) return;
+    setState(() {
+      estimates = {};
+      estimating = true;
+    });
+    estimateTimer = Timer(const Duration(milliseconds: 350), () async {
+      Map<String, Estimate> data;
+      try {
+        data = await nearbyEstimates(client, start, travel);
+      } catch (_) {
+        data = {};
+      }
+      if (!mounted || batch != id) return;
+      setState(() {
+        estimates = data;
+        estimating = false;
+      });
+    });
+  }
+
+  void setOrigin(LatLng point, {Position? reading}) {
+    measuring?.cancel();
+    fix++;
+    setState(() {
+      resetRoute();
+      origin = point;
+      manual = reading == null;
+      accuracy = reading?.accuracy;
+      lastFix = reading?.timestamp;
+      simulated = reading?.isMocked ?? false;
+      locating = false;
+    });
+    if (destination != null) {
+      map.move(point, 16);
+      calculate();
+    } else {
+      if (sheet.isAttached && extent > .7) sheet.jumpTo(.46);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || origin != point || target != null) return;
+        final nearby =
+            pins.values.where((p) => meters(p, point) < 5000).toList()
+              ..sort((a, b) => meters(a, point).compareTo(meters(b, point)));
+        fit([point, ...nearby.take(3)]);
+      });
+      refreshEstimates();
+    }
+  }
+
+  void message(String text, {Future<bool> Function()? settings}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 100),
+          action: settings == null
+              ? null
+              : SnackBarAction(label: 'Pengaturan', onPressed: settings),
+        ),
+      );
+  }
+
+  Future<void> locate() async {
+    final id = ++fix;
+    setState(() => locating = true);
+    bool current() => mounted && fix == id;
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!current()) return;
+      if (!enabled) {
+        message(
+          'Aktifkan GPS atau tekan lama di peta.',
+          settings: Geolocator.openLocationSettings,
+        );
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (!current()) return;
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (!current()) return;
+      if (permission == LocationPermission.deniedForever ||
+          permission == LocationPermission.denied) {
+        message(
+          'Izin lokasi ditolak. Tekan lama di peta untuk memilih titik awal.',
+          settings: permission == LocationPermission.deniedForever
+              ? Geolocator.openAppSettings
+              : null,
+        );
+        return;
+      }
+      if (await Geolocator.getLocationAccuracy() ==
+          LocationAccuracyStatus.reduced) {
+        if (current()) {
+          message(
+            'Aktifkan lokasi presisi untuk rute yang lebih akurat.',
+            settings: Geolocator.openAppSettings,
+          );
+        }
+        return;
+      }
+      if (!current()) return;
+      final ready = Completer<void>();
+      Position? best;
+      measuring =
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.bestForNavigation,
+              distanceFilter: 0,
+            ),
+          ).listen(
+            (p) {
+              if (!current() || !usableFix(p)) return;
+              if (best == null || p.accuracy < best!.accuracy) best = p;
+              if (p.accuracy <= 12 && !ready.isCompleted) ready.complete();
+            },
+            onError: (Object e) {
+              if (!ready.isCompleted) ready.completeError(e);
+            },
+          );
+      await ready.future.timeout(const Duration(seconds: 16), onTimeout: () {});
+      if (!current()) return;
+      final p = best;
+      if (p == null) {
+        message(
+          'GPS belum cukup akurat. Coba di ruang terbuka atau pilih titik di peta.',
+        );
+        return;
+      }
+      setOrigin(LatLng(p.latitude, p.longitude), reading: p);
+    } catch (_) {
+      if (current()) {
+        message('Lokasi belum ditemukan. Coba lagi atau tekan lama di peta.');
+      }
+    } finally {
+      if (current()) {
+        measuring?.cancel();
+        setState(() => locating = false);
+      }
+    }
+  }
+
+  Future<void> calculate() async {
+    final start = origin, end = destination;
+    if (start == null || end == null) return;
+    setState(() {
+      resetRoute();
+      loading = true;
+    });
+    final id = request;
+    try {
+      final result = await getDirections(client, start, end, mode);
+      if (!mounted || request != id) return;
+      setState(() {
+        route = result;
+        loading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && request == id && !following) {
+          fit([start, ...result.points, end]);
+        }
+      });
+    } catch (_) {
+      if (!mounted || request != id) return;
+      setState(() {
+        loading = false;
+        error = 'Rute tidak ditemukan. Cek koneksi atau ubah titik awal.';
+      });
+    }
+  }
+
+  void startTracking() {
+    final path = route!;
+    final id = request;
+    map.move(origin!, 17);
+    setState(() {
+      tracking =
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.bestForNavigation,
+              distanceFilter: 3,
+            ),
+          ).listen(
+            (p) {
+              if (!mounted || request != id || !following) return;
+              if (!usableFix(p) ||
+                  (lastFix != null && p.timestamp.isBefore(lastFix!))) {
+                return;
+              }
+              final here = LatLng(p.latitude, p.longitude);
+              map.move(here, 17);
+              setState(() {
+                origin = here;
+                accuracy = p.accuracy;
+                lastFix = p.timestamp;
+                simulated = p.isMocked;
+              });
+              if (p.accuracy <= 20 && meters(here, destination!) < 25) {
+                stopTracking();
+                message('Kamu sudah dekat dengan titik tujuan.');
+                select(null);
+                return;
+              }
+              final progress = path.progress(here);
+              if (progress.offRoute) {
+                calculate();
+                message('Rute diperbarui. Mulai lagi setelah rute tersedia.');
+              } else {
+                setState(() => step = progress.step);
+              }
+            },
+            onError: (Object e) {
+              if (mounted && id == request) {
+                setState(stopTracking);
+                message('GPS terputus. Periksa izin lokasi.');
+              }
+            },
+            cancelOnError: true,
+          );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final results = places;
-    final bgColor = _isDark ? const Color(0xFF121212) : Colors.white;
-    final cardColor = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final textColor = _isDark ? Colors.white : _ink;
-    final lineColor = _isDark ? Colors.grey.shade800 : _line;
+    final places = dummyRestaurants
+        .where(
+          (r) =>
+              pins.containsKey(r.name) &&
+              (category == 'Semua' || r.category == category) &&
+              '${r.name} ${r.category} ${r.address}'.toLowerCase().contains(
+                query,
+              ),
+        )
+        .toList();
+    double distance(Restaurant r) =>
+        estimates[r.name]?.meters ?? meters(origin!, pins[r.name]!);
+    if (origin != null) {
+      places.sort((a, b) {
+        if (estimates.containsKey(a.name) != estimates.containsKey(b.name)) {
+          return estimates.containsKey(a.name) ? -1 : 1;
+        }
+        return distance(a).compareTo(distance(b));
+      });
+    }
 
-    // Tema lokal agar halaman anggota lain tidak ikut berubah.
-    return Theme(
-      data: Theme.of(context).copyWith(
-        colorScheme:
-            ColorScheme.fromSeed(
-              seedColor: Colors.orange,
-              brightness: _isDark ? Brightness.dark : Brightness.light,
-            ).copyWith(
-              primary: _accent,
-              onPrimary: Colors.white,
-              surface: cardColor,
-              onSurface: textColor,
-              onSurfaceVariant: _muted,
-              primaryContainer: _isDark
-                  ? Colors.orange.withValues(alpha: 0.2)
-                  : _soft,
-              onPrimaryContainer: _accent,
-              secondaryContainer: _isDark
-                  ? Colors.orange.withValues(alpha: 0.2)
-                  : _soft,
-              onSecondaryContainer: _accent,
+    final selected = target;
+    // Only the end of the scrollable content needs to clear the floating bar.
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom > 0
+        ? 0.0
+        : MediaQuery.paddingOf(context).bottom + 80;
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      backgroundColor: surface,
+      body: SafeArea(
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final bottom = selected == null ? box.maxHeight * extent : 0.0;
+            return Column(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, viewport) {
+                      final visibleHeight = viewport.maxHeight - bottom;
+                      return Stack(
+                        children: [
+                          Positioned.fill(
+                            bottom: (bottom - 30).clamp(0.0, box.maxHeight),
+                            child: mapView(places),
+                          ),
+                          if (extent < .75) ...[
+                            Positioned(
+                              left: 16,
+                              right: 16,
+                              top: 12,
+                              child: header(),
+                            ),
+                            if (selected == null && visibleHeight > 240)
+                              Positioned(
+                                top: 74,
+                                left: 0,
+                                right: 0,
+                                child: categories(),
+                              ),
+                            if (visibleHeight > 145)
+                              Positioned(
+                                bottom: bottom + 14,
+                                right: 14,
+                                child: Column(
+                                  children: [
+                                    if (visibleHeight > 235) ...[
+                                      floating(
+                                        IconButton(
+                                          tooltip: 'Lihat semua titik',
+                                          onPressed: () {
+                                            final points = selected == null
+                                                ? [
+                                                    for (final item in places)
+                                                      pins[item.name]!,
+                                                  ]
+                                                : [
+                                                    ?origin,
+                                                    ?destination,
+                                                    ...?route?.points,
+                                                  ];
+                                            if (points.isNotEmpty) fit(points);
+                                          },
+                                          icon: const Icon(
+                                            Icons.center_focus_strong_rounded,
+                                            size: 21,
+                                          ),
+                                        ),
+                                        radius: 15,
+                                      ),
+                                      const SizedBox(height: 8),
+                                    ],
+                                    floating(
+                                      IconButton(
+                                        tooltip: 'Lokasi saya',
+                                        onPressed: locating || following
+                                            ? null
+                                            : locate,
+                                        icon: locating
+                                            ? const SizedBox.square(
+                                                dimension: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.my_location_rounded,
+                                                color: Color(0xff1769df),
+                                                size: 22,
+                                              ),
+                                      ),
+                                      radius: 15,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          Positioned(
+                            left: 0,
+                            bottom: bottom + 3,
+                            child: Material(
+                              color: Colors.white.withValues(alpha: .9),
+                              child: InkWell(
+                                onTap: () => launchUrl(
+                                  Uri.parse(
+                                    'https://www.openstreetmap.org/copyright',
+                                  ),
+                                ),
+                                child: const Text(
+                                  ' © OpenStreetMap contributors ',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: Colors.black87,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (selected == null)
+                            NotificationListener<
+                              DraggableScrollableNotification
+                            >(
+                              onNotification: (n) {
+                                if ((extent - n.extent).abs() > .001) {
+                                  setState(() => extent = n.extent);
+                                }
+                                return false;
+                              },
+                              child: MapPanel(
+                                controller: sheet,
+                                restingSize: .46,
+                                child: Padding(
+                                  padding: EdgeInsets.only(bottom: bottomInset),
+                                  child: panelContent(places, distance),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                if (selected != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: box.maxHeight * .60),
+                    child: RoutePanel(
+                      key: ValueKey(selected.name),
+                      bottomInset: bottomInset,
+                      summary: routeSummary(selected),
+                      onResizeEnd: () {
+                        final current = route;
+                        if (mounted &&
+                            current != null &&
+                            !following &&
+                            origin != null &&
+                            destination != null) {
+                          fit([origin!, ...current.points, destination!]);
+                        }
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: preview(selected),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget panelContent(
+    List<Restaurant> places,
+    double Function(Restaurant) distance,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              origin == null
+                  ? 'Kuliner Bandung'
+                  : tr(
+                      'Kuliner terdekat',
+                      'Nearby places',
+                      'Kuliner pangdeukeutna',
+                    ),
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -.6,
+              ),
             ),
-        chipTheme: ChipThemeData(
-          backgroundColor: cardColor,
-          selectedColor: _isDark ? Colors.orange.withValues(alpha: 0.2) : _soft,
-          side: BorderSide.none,
-          showCheckmark: false,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
           ),
-          labelStyle: TextStyle(
-            color: textColor,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xffe76400),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(40, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: Icon(
+              extent > .7
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_up_rounded,
+              size: 19,
+            ),
+            onPressed: () => resize(extent > .7 ? 0.46 : .91),
+            label: Text(
+              extent > .7 ? 'Ringkas' : 'Lihat semua',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+      if (extent >= .75) categories(),
+      Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: locating ? null : locate,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                child: Row(
+                  children: [
+                    if (locating)
+                      const SizedBox.square(
+                        dimension: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _accent,
+                        ),
+                      )
+                    else
+                      Icon(
+                        Icons.my_location_rounded,
+                        size: 16,
+                        color: origin == null
+                            ? const Color(0xff2065ce)
+                            : const Color(0xff168267),
+                      ),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        locating
+                            ? 'Mencari lokasi…'
+                            : origin == null
+                            ? 'Gunakan lokasi saya'
+                            : originLabel,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: origin == null
+                              ? const Color(0xff2065ce)
+                              : muted,
+                        ),
+                      ),
+                    ),
+                    if (!locating)
+                      Icon(Icons.chevron_right_rounded, color: muted, size: 17),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          PopupMenuButton<Travel>(
+            tooltip: 'Pilih kendaraan',
+            initialValue: mode,
+            onSelected: (m) {
+              if (mode == m) return;
+              setState(() => mode = m);
+              refreshEstimates();
+            },
+            itemBuilder: (_) => [
+              for (final m in Travel.values)
+                PopupMenuItem(
+                  value: m,
+                  child: Row(
+                    children: [
+                      Icon(vehicleIcon(m), color: _accent),
+                      const SizedBox(width: 10),
+                      Text(m.label),
+                    ],
+                  ),
+                ),
+            ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _accent.withValues(alpha: .11),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                children: [
+                  Icon(vehicleIcon(mode), color: _accent, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    mode.label,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Icon(
+                    Icons.expand_more_rounded,
+                    size: 17,
+                    color: _accent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      if (origin == null && !locating)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            'Aktifkan GPS atau tekan lama di peta untuk melihat waktu dan jarak.',
+            style: TextStyle(color: muted, fontSize: 12),
           ),
         ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+      if (origin != null && !estimating && estimates.length < pins.length)
+        TextButton.icon(
+          onPressed: refreshEstimates,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Coba lagi estimasi rute'),
+        ),
+      if (places.isEmpty)
+        Column(
+          children: [
+            const Icon(Icons.search_off_rounded, size: 34, color: _accent),
+            const Text('Tempat tidak ditemukan'),
+            TextButton(
+              onPressed: () => setState(() {
+                search.clear();
+                query = '';
+                category = 'Semua';
+              }),
+              child: const Text('Hapus filter'),
+            ),
+          ],
+        ),
+      for (final item in places)
+        placeCard(item, origin == null ? null : distance(item)),
+    ],
+  );
+  void resize(double size) => sheet.animateTo(
+    size,
+    duration: const Duration(milliseconds: 280),
+    curve: Curves.easeOutCubic,
+  );
+
+  EdgeInsets get fitPadding {
+    if (target == null) return const EdgeInsets.fromLTRB(38, 168, 52, 64);
+    final height = map.camera.nonRotatedSize.height;
+    return EdgeInsets.fromLTRB(
+      36,
+      (height * .34).clamp(0, 112),
+      60,
+      (height * .16).clamp(0, 58),
+    );
+  }
+
+  Widget floating(Widget child, {double radius = 20}) => Material(
+    color: surface,
+    borderRadius: BorderRadius.circular(radius),
+    elevation: 5,
+    shadowColor: const Color(0x55000000),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
+  Widget header() => floating(
+    SizedBox(
+      height: 52,
+      child: target == null
+          ? TextField(
+              controller: search,
+              textInputAction: TextInputAction.search,
+              onTap: () {
+                if (extent > .4) resize(.18);
+              },
+              onSubmitted: (_) => resize(.46),
+              onChanged: (s) => setState(() => query = s.trim().toLowerCase()),
+              decoration: InputDecoration(
+                hintText: tr(
+                  'Cari kuliner atau jalan',
+                  'Search food or street',
+                  'Pilarian kuliner',
+                ),
+                hintStyle: TextStyle(fontSize: 14, color: muted),
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(vertical: 15),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: _accent,
+                  size: 25,
+                ),
+                suffixIcon: query.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Hapus pencarian',
+                        onPressed: () => setState(() {
+                          search.clear();
+                          query = '';
+                        }),
+                        icon: const Icon(Icons.close_rounded),
+                      )
+                    : IconButton(
+                        tooltip: 'Cara memilih lokasi',
+                        onPressed: () => message(
+                          'Tekan lama di peta untuk memilih titik awal atau ketuk ikon GPS.',
+                        ),
+                        icon: Icon(
+                          Icons.info_outline_rounded,
+                          color: muted,
+                          size: 20,
+                        ),
+                      ),
+              ),
+            )
+          : Row(
+              children: [
+                IconButton(
+                  tooltip: 'Kembali ke peta',
+                  onPressed: () => select(null),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                Expanded(
+                  child: Text(
+                    following ? 'Navigasi aktif' : 'Rute perjalanan',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.route_rounded, color: _accent),
+                const SizedBox(width: 18),
+              ],
+            ),
+    ),
+  );
+
+  Widget categories() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    padding: EdgeInsets.fromLTRB(extent >= .75 ? 0 : 16, 2, 12, 8),
+    child: Row(
+      children: [
+        for (final c in kategoriKuliner)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Material(
+              elevation: 3,
+              shadowColor: const Color(0x40000000),
+              color: category == c ? _accent : surface,
+              borderRadius: BorderRadius.circular(22),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  FocusScope.of(context).unfocus();
+                  setState(() => category = c);
+                  final points = [
+                    for (final item in dummyRestaurants)
+                      if ((c == 'Semua' || item.category == c) &&
+                          pins.containsKey(item.name))
+                        pins[item.name]!,
+                  ];
+                  if (points.isNotEmpty && extent < .7) fit(points);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        switch (c) {
+                          'Semua' => Icons.grid_view_rounded,
+                          'Cafe' => Icons.local_cafe_rounded,
+                          'Seblak' => Icons.local_fire_department_rounded,
+                          'Mie Ayam' => Icons.ramen_dining_rounded,
+                          'Bakso' => Icons.soup_kitchen_rounded,
+                          _ => Icons.restaurant_rounded,
+                        },
+                        color: category == c ? Colors.white : _accent,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        c,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                          color: category == c ? Colors.white : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget mapView(List<Restaurant> places) => FlutterMap(
+    mapController: map,
+    options: MapOptions(
+      initialCenter: destination ?? const LatLng(-6.906, 107.613),
+      initialZoom: 16,
+      initialCameraFit: destination == null
+          ? CameraFit.coordinates(
+              coordinates: pins.values.toList(),
+              padding: fitPadding,
+            )
+          : null,
+      maxZoom: 19,
+      minZoom: 3,
+      onTap: (_, _) {
+        FocusScope.of(context).unfocus();
+        if (target == null && extent > .6) resize(.46);
+      },
+      onLongPress: following ? null : (_, p) => setOrigin(p),
+    ),
+    children: [
+      TileLayer(
+        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        userAgentPackageName: 'com.example.tubes_mobile_rongawi',
+        maxNativeZoom: 19,
+      ),
+      if (origin != null && accuracy != null)
+        CircleLayer(
+          circles: [
+            CircleMarker(
+              point: origin!,
+              radius: accuracy!,
+              useRadiusInMeter: true,
+              color: const Color(0x24206cff),
+              borderColor: const Color(0x66206cff),
+              borderStrokeWidth: 1,
+            ),
+          ],
+        ),
+      if (route != null)
+        PolylineLayer(
+          polylines: [
+            Polyline(
+              points: route!.points,
+              color: _accent,
+              strokeWidth: 6,
+              borderColor: Colors.white,
+              borderStrokeWidth: 2,
+            ),
+          ],
+        ),
+      MarkerLayer(
+        markers: [
+          for (final item in target == null ? places : [target!])
+            if (pins[item.name] != null)
+              Marker(
+                point: pins[item.name]!,
+                width: 46,
+                height: 46,
+                alignment: Alignment.topCenter,
+                child: Tooltip(
+                  message: item.name,
+                  child: GestureDetector(
+                    onTap: following ? null : () => select(item),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const Icon(
+                          Icons.location_on,
+                          size: 46,
+                          color: Colors.white,
+                          shadows: [
+                            Shadow(
+                              blurRadius: 6,
+                              color: Colors.black38,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        const Icon(Icons.location_on, size: 41, color: _accent),
+                        Positioned(
+                          top: 8,
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: const BoxDecoration(
+                              color: _accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              item.category == 'Cafe'
+                                  ? Icons.local_cafe_rounded
+                                  : Icons.restaurant_rounded,
+                              size: 15,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          if (origin != null)
+            Marker(
+              point: origin!,
+              width: 38,
+              height: 38,
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: Color(0x30206cff),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: const Color(0xff206cff),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 3),
+                    ),
+                    child: manual
+                        ? const Icon(Icons.flag, size: 12, color: Colors.white)
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  IconData vehicleIcon(Travel m) => switch (m) {
+    Travel.motor => Icons.two_wheeler_rounded,
+    Travel.car => Icons.directions_car_rounded,
+    Travel.walk => Icons.directions_walk_rounded,
+  };
+
+  Widget placeCard(Restaurant item, double? distance) {
+    final estimate = estimates[item.name];
+    final approximate = approximatePins.contains(item.name);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(19),
+          side: BorderSide(color: line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (ctx) => LocationDetailPage(
+                restaurant: item,
+                onRoute: () {
+                  Navigator.pop(ctx);
+                  select(item);
+                },
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(
+                    children: [
+                      Image.asset(
+                        item.imageUrl,
+                        width: 80,
+                        height: 84,
+                        fit: BoxFit.cover,
+                      ),
+                      Positioned(
+                        left: 5,
+                        bottom: 5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: .72),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.star_rounded,
+                                color: Color(0xffffc043),
+                                size: 15,
+                              ),
+                              Text(
+                                ' ${item.rating}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                          letterSpacing: -.4,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${item.category}  ·  ${item.priceRange}',
+                        style: TextStyle(color: muted, fontSize: 12),
+                      ),
+                      const SizedBox(height: 7),
+                      if (distance != null)
+                        Row(
+                          children: [
+                            Icon(
+                              estimate == null
+                                  ? Icons.near_me_rounded
+                                  : Icons.schedule_rounded,
+                              size: 15,
+                              color: _accent,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                estimating
+                                    ? 'Menghitung…'
+                                    : estimate == null
+                                    ? '${distanceText(distance)} lurus'
+                                    : '${estimate.minutes} menit  ·  ${distanceText(estimate.meters)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (approximate)
+                        Text(
+                          'Pin perkiraan',
+                          style: TextStyle(fontSize: 11, color: muted),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton.filled(
+                  tooltip: 'Rute ke ${item.name}',
+                  onPressed: () => select(item),
+                  style: IconButton.styleFrom(
+                    backgroundColor: _accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.directions_rounded, size: 24),
+                ),
+              ],
             ),
           ),
         ),
       ),
-      child: Scaffold(
-        backgroundColor: bgColor,
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final mapHeight =
-                  (constraints.maxHeight * (direction ? .49 : .57)).clamp(
-                    270.0,
-                    470.0,
-                  );
-              return SingleChildScrollView(
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: mapHeight,
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: _MapPainter(
-                                destination:
-                                    positions[dummyRestaurants.indexOf(
-                                      selected,
-                                    )],
-                                showRoute: direction,
-                                isDark: _isDark,
-                              ),
+    );
+  }
+
+  Widget routeSummary(Restaurant place) {
+    final current = route;
+    return Row(
+      children: [
+        const Icon(Icons.navigation_rounded, color: _accent),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                following && current != null
+                    ? current.steps[step].text
+                    : place.name,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                current == null
+                    ? (loading ? 'Menghitung rute…' : mode.label)
+                    : following
+                    ? place.name
+                    : '${mode.label}  ·  ${current.minutes} menit  ·  ${distanceText(current.length)}',
+                style: TextStyle(color: muted, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        const Icon(Icons.keyboard_arrow_up_rounded),
+      ],
+    );
+  }
+
+  List<Widget> preview(Restaurant place) {
+    final result = route;
+    return [
+      if (following && result != null) ...[
+        Row(
+          children: [
+            const Icon(Icons.navigation_rounded, color: _accent, size: 32),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                result.steps[step].text,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (step + 1 < result.steps.length)
+          Text('Berikutnya • ${result.steps[step + 1].text}'),
+        const Divider(height: 24),
+      ],
+      Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Image.asset(
+              place.imageUrl,
+              width: 54,
+              height: 54,
+              fit: BoxFit.cover,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  place.name,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: -.4,
+                  ),
+                ),
+                Text(
+                  place.address,
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (following)
+        FilledButton.icon(
+          onPressed: () => select(null),
+          icon: const Icon(Icons.stop),
+          label: const Text('Akhiri navigasi'),
+          style: FilledButton.styleFrom(
+            backgroundColor: _accent,
+            foregroundColor: Colors.white,
+          ),
+        )
+      else ...[
+        Row(
+          children: [
+            for (final m in Travel.values)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Material(
+                    color: mode == m
+                        ? _accent.withValues(alpha: .13)
+                        : line.withValues(alpha: .07),
+                    borderRadius: BorderRadius.circular(13),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(13),
+                      onTap: () {
+                        if (mode == m) return;
+                        setState(() => mode = m);
+                        calculate();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              [
+                                Icons.two_wheeler,
+                                Icons.directions_car_rounded,
+                                Icons.directions_walk_rounded,
+                              ][m.index],
+                              color: mode == m ? _accent : muted,
+                              size: 19,
                             ),
-                          ),
-                          ...dummyRestaurants
-                              .asMap()
-                              .entries
-                              .where(
-                                (e) => direction
-                                    ? e.value == selected
-                                    : results.contains(e.value),
-                              )
-                              .map(
-                                (e) => Positioned(
-                                  key: ValueKey('marker_${e.key}'),
-                                  left:
-                                      constraints.maxWidth *
-                                          positions[e.key].dx -
-                                      20,
-                                  top:
-                                      140 +
-                                      (mapHeight - 190) * positions[e.key].dy -
-                                      20,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(
-                                            alpha: .12,
-                                          ),
-                                          blurRadius: 12,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: IconButton.filled(
-                                      tooltip: e.value.name,
-                                      style: IconButton.styleFrom(
-                                        backgroundColor: e.value == selected
-                                            ? _accent
-                                            : cardColor,
-                                        foregroundColor: e.value == selected
-                                            ? Colors.white
-                                            : _accent,
-                                        side: BorderSide(
-                                          color: cardColor,
-                                          width: 3,
-                                        ),
-                                        minimumSize: const Size(40, 40),
-                                      ),
-                                      onPressed: () {
-                                        if (!direction) {
-                                          setState(() {
-                                            selected = e.value;
-                                            nearby = false;
-                                          });
-                                        }
-                                      },
-                                      icon: Icon(
-                                        e.value.category == 'Cafe'
-                                            ? Icons.local_cafe_outlined
-                                            : Icons.restaurant_outlined,
-                                        size: 19,
-                                      ),
-                                    ),
-                                  ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                m.label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: mode == m ? _accent : muted,
                                 ),
                               ),
-                          Positioned(
-                            key: const ValueKey('map-search-header'),
-                            left: 16,
-                            right: 16,
-                            top: 12,
-                            child: Column(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: cardColor,
-                                    borderRadius: BorderRadius.circular(20),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: .05,
-                                        ),
-                                        blurRadius: 20,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      IconButton(
-                                        tooltip:
-                                            (direction ||
-                                                Navigator.canPop(context))
-                                            ? _tr(
-                                                'Kembali ke peta',
-                                                'Back to map',
-                                                'Mulih ka peta',
-                                              )
-                                            : _tr(
-                                                'Lokasi Bandung',
-                                                'Bandung Location',
-                                                'Lokasi Bandung',
-                                              ),
-                                        onPressed: () {
-                                          if (Navigator.canPop(context)) {
-                                            Navigator.pop(context);
-                                            return;
-                                          }
-                                          if (direction) {
-                                            setState(() {
-                                              direction = false;
-                                            });
-                                          } else {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      _tr(
-                                                        'Lokasi Anda: Bandung, Jawa Barat.',
-                                                        'Sample location: Bandung, West Java.',
-                                                        'Lokasi conto: Bandung, Jawa Kulon.',
-                                                      ),
-                                                    ),
-                                                  ),
-                                                );
-                                          }
-                                        },
-                                        icon: Icon(
-                                          (direction ||
-                                                  Navigator.canPop(context))
-                                              ? Icons.arrow_back
-                                              : Icons.location_on_outlined,
-                                          color: _accent,
-                                          size: 22,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              direction
-                                                  ? _tr(
-                                                      'Petunjuk arah',
-                                                      'Directions',
-                                                      'Pituduh arah',
-                                                    )
-                                                  : _tr(
-                                                      'Jelajah kuliner',
-                                                      'Explore Culinary',
-                                                      'Kotéktak Kuliner',
-                                                    ),
-                                              style: TextStyle(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.w700,
-                                                color: textColor,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              _tr(
-                                                'Bandung, Jawa Barat',
-                                                'Bandung, West Java',
-                                                'Bandung, Jawa Kulon',
-                                              ),
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: _muted,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const Padding(
-                                        padding: EdgeInsets.only(right: 10),
-                                        child: Icon(
-                                          Icons.explore_outlined,
-                                          color: _muted,
-                                          size: 22,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (!direction) ...[
-                                  const SizedBox(height: 10),
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: cardColor,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: TextField(
-                                      onChanged: (v) =>
-                                          setState(() => query = v),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: textColor,
-                                      ),
-                                      decoration: InputDecoration(
-                                        hintText: _tr(
-                                          'Cari tempat atau kawasan...',
-                                          'Search spots or areas...',
-                                          'Milari tempat atanapi wewengkon...',
-                                        ),
-                                        hintStyle: const TextStyle(
-                                          color: _muted,
-                                        ),
-                                        prefixIcon: const Icon(
-                                          Icons.search,
-                                          size: 20,
-                                        ),
-                                        isDense: true,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 13,
-                                            ),
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            14,
-                                          ),
-                                          borderSide: BorderSide.none,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  SizedBox(
-                                    height: 40,
-                                    child: ListView.separated(
-                                      scrollDirection: Axis.horizontal,
-                                      itemCount: kategoriKuliner.length,
-                                      separatorBuilder: (_, i) =>
-                                          const SizedBox(width: 6),
-                                      itemBuilder: (_, i) => ChoiceChip(
-                                        label: Text(
-                                          kategoriKuliner[i] == 'Semua'
-                                              ? _tr('Semua', 'All', 'Sadaya')
-                                              : kategoriKuliner[i],
-                                          style: TextStyle(
-                                            fontFamily: 'Roboto',
-                                            color:
-                                                category == kategoriKuliner[i]
-                                                ? _accent
-                                                : textColor,
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                        side: BorderSide(
-                                          color: category == kategoriKuliner[i]
-                                              ? _accent
-                                              : lineColor,
-                                        ),
-                                        selected:
-                                            category == kategoriKuliner[i],
-                                        onSelected: (_) => setState(
-                                          () => category = kategoriKuliner[i],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
                             ),
-                          ),
-                          Positioned(
-                            left: 18,
-                            bottom: 16,
-                            child: Text(
-                              _tr(
-                                'Peta ilustrasi',
-                                'Illustrative map',
-                                'Peta ilustrasi',
-                              ),
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: _muted,
-                                backgroundColor: _isDark
-                                    ? const Color(0xCC1E1E1E)
-                                    : const Color(0xCCFFFFFF),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 16,
-                            bottom: 14,
-                            child: FloatingActionButton.small(
-                              heroTag: 'maps-location',
-                              tooltip: _tr(
-                                'Lokasi saya',
-                                'My sample location',
-                                'Lokasi conto abdi',
-                              ),
-                              backgroundColor: cardColor,
-                              elevation: 2,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              onPressed: () => ScaffoldMessenger.of(context)
-                                  .showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        _tr(
-                                          'Lokasi Anda: sekitar Gedung Sate, Bandung.',
-                                          'Sample location: near Gedung Sate, Bandung.',
-                                          'Lokasi conto: sakitaran Gedung Sate, Bandung.',
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              child: Icon(
-                                Icons.my_location,
-                                color: textColor,
-                                size: 21,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 112),
-                      decoration: BoxDecoration(
-                        color: bgColor,
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(28),
+                          ],
                         ),
                       ),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 4,
-                            margin: const EdgeInsets.only(bottom: 10),
-                            decoration: BoxDecoration(
-                              color: lineColor,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                          direction ? directionPanel() : placesPanel(results),
-                        ],
-                      ),
                     ),
-                  ],
+                  ),
                 ),
-              );
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (loading) const LinearProgressIndicator(color: _accent),
+        if (error != null) Text(error!),
+        if (result != null)
+          Row(
+            children: [
+              Text(
+                '${result.minutes} menit',
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                '  •  ${distanceText(result.length)}',
+                style: TextStyle(
+                  color: muted,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => showSteps(result),
+                child: const Text(
+                  'Petunjuk',
+                  style: TextStyle(color: _accent, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        Text(
+          destination == null
+              ? 'Koordinat belum tersedia.'
+              : origin == null
+              ? 'Gunakan GPS atau tekan lama di peta untuk pilih titik awal.'
+              : '$originLabel${approximatePins.contains(place.name) ? " • Pin tujuan perkiraan" : ""}',
+          style: TextStyle(color: muted, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        FilledButtonTheme(
+          data: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: _accent,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              minimumSize: const Size.fromHeight(46),
+            ),
+          ),
+          child: OutlinedButtonTheme(
+            data: OutlinedButtonThemeData(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _accent,
+                side: BorderSide(color: _accent.withValues(alpha: .5)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                minimumSize: const Size.fromHeight(44),
+              ),
+            ),
+            child: RouteChoices(
+              restaurant: place,
+              mode: mode,
+              origin: manual ? origin : null,
+              routeLabel:
+                  origin == null ||
+                      (result == null && error == null && !loading)
+                  ? 'Gunakan GPS untuk rute'
+                  : error != null
+                  ? 'Coba lagi'
+                  : manual
+                  ? 'Lihat petunjuk di aplikasi'
+                  : 'Mulai navigasi di aplikasi',
+              onRoute: destination == null || loading || locating
+                  ? null
+                  : origin == null
+                  ? locate
+                  : error != null
+                  ? calculate
+                  : result == null
+                  ? locate
+                  : manual
+                  ? () => showSteps(result)
+                  : startTracking,
+            ),
+          ),
+        ),
+      ],
+      if (result != null && following)
+        TextButton(
+          onPressed: () => showSteps(result),
+          child: const Text('Petunjuk perjalanan'),
+        ),
+      const SizedBox(height: 8),
+      Text(
+        'Rute oleh Valhalla • Pastikan alamat tujuan sebelum berangkat.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: muted, fontSize: 11),
+      ),
+    ];
+  }
+
+  void showSteps(Directions result) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView.builder(
+          itemCount: result.steps.length,
+          itemBuilder: (_, i) => ListTile(
+            leading: Text('${i + 1}'),
+            title: Text(result.steps[i].text),
+            onTap: () {
+              Navigator.pop(ctx);
+              if (mounted) map.move(result.points[result.steps[i].index], 17);
             },
           ),
         ),
       ),
     );
   }
-
-  Widget placesPanel(List<Restaurant> results) {
-    final textColor = _isDark ? Colors.white : _ink;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                nearby
-                    ? _tr(
-                        'Kuliner terdekat',
-                        'Nearby Culinary',
-                        'Kuliner Caket',
-                      )
-                    : _tr('Di sekitar kamu', 'Around You', 'Di Sakitar Anjeun'),
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () => setState(() => nearby = !nearby),
-              child: Text(
-                nearby
-                    ? _tr('Ringkas', 'Compact', 'Ringkes')
-                    : _tr('Lihat semua', 'See all', 'Tingali sadaya'),
-                style: const TextStyle(
-                  color: _accent,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        Text(
-          _tr(
-            '${results.length} pilihan kuliner di sekitarmu',
-            '${results.length} culinary options around you',
-            '${results.length} pilihan kuliner di sakitar anjeun',
-          ),
-          style: const TextStyle(color: _muted, fontSize: 12),
-        ),
-        const SizedBox(height: 12),
-        if (results.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              _tr(
-                'Tempat tidak ditemukan. Coba kata kunci atau kategori lain.',
-                'No places found. Try another keyword or category.',
-                'Tempat teu kapanggih. Cobi kecap konci atanapi kategori sanés.',
-              ),
-              style: TextStyle(color: textColor),
-            ),
-          )
-        else if (nearby)
-          ...results.map(
-            (r) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: restaurantCard(r),
-            ),
-          )
-        else
-          restaurantCard(results.contains(selected) ? selected : results.first),
-      ],
-    );
-  }
-
-  Widget restaurantCard(Restaurant r) {
-    final textColor = _isDark ? Colors.white : _ink;
-    final subBoxColor = _isDark
-        ? const Color(0xFF1E1E1E)
-        : const Color(0xFFF7F8F6);
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: subBoxColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                height: 64,
-                width: 64,
-                decoration: BoxDecoration(
-                  color: _isDark
-                      ? Colors.orange.withValues(alpha: 0.15)
-                      : _soft,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(
-                  r.category == 'Cafe'
-                      ? Icons.local_cafe
-                      : Icons.restaurant_menu,
-                  color: _accent,
-                  size: 30,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      r.name,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: textColor,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${r.category} • ${r.location}',
-                      style: const TextStyle(color: _muted, fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '★ ${r.rating}  •  ${r.distance}',
-                      style: const TextStyle(color: _accent, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(r.address, style: const TextStyle(fontSize: 12, color: _muted)),
-          TextButton.icon(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => LocationDetailPage(restaurant: r),
-              ),
-            ),
-            icon: const Icon(Icons.info_outline),
-            label: const Text('Lihat detail tempat'),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            r.priceRange,
-            style: TextStyle(color: textColor, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          RouteChoices(restaurant: r, onRoute: () => preview(r)),
-        ],
-      ),
-    );
-  }
-
-  Widget directionPanel() {
-    final speed = vehicle == 'Jalan kaki' ? 4 : (vehicle == 'Mobil' ? 18 : 24);
-    final minutes = (distance(selected) / speed * 60).ceil();
-    final textColor = _isDark ? Colors.white : _ink;
-    final subBoxColor = _isDark
-        ? const Color(0xFF1E1E1E)
-        : const Color(0xFFF7F8F7);
-    final lineColor = _isDark ? Colors.grey.shade800 : _line;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          _tr('Rute perjalanan', 'Travel route', 'Rute perjalanan'),
-          style: TextStyle(
-            color: textColor,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: subBoxColor,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(
-                children: [
-                  const SizedBox(height: 3),
-                  const Icon(
-                    Icons.radio_button_checked,
-                    size: 17,
-                    color: _muted,
-                  ),
-                  Container(
-                    width: 1,
-                    height: 30,
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    color: lineColor,
-                  ),
-                  const Icon(Icons.location_on, size: 19, color: _accent),
-                ],
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _tr(
-                        'Dari lokasi kamu',
-                        'From your location',
-                        'Ti lokasi anjeun',
-                      ),
-                      style: const TextStyle(color: _muted, fontSize: 11),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _tr(
-                        'Sekitar Gedung Sate',
-                        'Near Gedung Sate',
-                        'Sakitaran Gedung Sate',
-                      ),
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Divider(height: 1, color: lineColor),
-                    ),
-                    Text(
-                      selected.name,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      selected.address,
-                      style: const TextStyle(
-                        color: _muted,
-                        fontSize: 12,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children:
-              [
-                ('Motor', Icons.two_wheeler),
-                ('Mobil', Icons.directions_car_outlined),
-                ('Jalan kaki', Icons.directions_walk),
-              ].map((item) {
-                final active = vehicle == item.$1;
-                return Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: item.$1 == 'Jalan kaki' ? 0 : 8,
-                    ),
-                    child: Semantics(
-                      selected: active,
-                      button: true,
-                      child: Material(
-                        color: active
-                            ? (_isDark
-                                  ? Colors.orange.withValues(alpha: 0.2)
-                                  : _soft)
-                            : subBoxColor,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: active ? _accent : lineColor),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => setState(() {
-                            vehicle = item.$1;
-                          }),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 12,
-                              horizontal: 4,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  item.$2,
-                                  size: 23,
-                                  color: active ? _accent : _muted,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  item.$1,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: active ? _accent : textColor,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          '$minutes ${_tr('menit', 'min', 'menit')} • ${selected.distance}',
-          style: TextStyle(
-            color: textColor,
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          _tr(
-            'Estimasi waktu dapat berubah sesuai kondisi perjalanan.',
-            'Travel time may vary depending on road conditions.',
-            'Éstimasi conto, sanés kondisi perjalanan saleresna.',
-          ),
-          style: const TextStyle(color: _muted, fontSize: 12),
-        ),
-        const SizedBox(height: 16),
-        if (started) ...[
-          const Text('Navigasi aktif. Ikuti garis oranye menuju tujuan.'),
-          const SizedBox(height: 12),
-        ],
-        RouteChoices(
-          restaurant: selected,
-          routeLabel: started ? 'Akhiri navigasi' : 'Mulai navigasi',
-          onRoute: () => setState(() => started = !started),
-        ),
-      ],
-    );
-  }
 }
 
-/// Menggambar jalan, taman, sungai, lokasi contoh, dan garis rute secara lokal.
-class _MapPainter extends CustomPainter {
-  final Offset destination;
-  final bool showRoute;
-  final bool isDark;
-  const _MapPainter({
-    required this.destination,
-    required this.showRoute,
-    this.isDark = false,
-  });
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..color = isDark ? const Color(0xFF1A1E1C) : const Color(0xFFECEEEA),
-    );
-    Offset point(double x, double y) => Offset(x * size.width, y * size.height);
-    Offset location(Offset p) =>
-        Offset(p.dx * size.width, 140 + (size.height - 190) * p.dy);
-    for (final r in [
-      const Rect.fromLTWH(.07, .08, .18, .23),
-      const Rect.fromLTWH(.57, .62, .18, .24),
-      const Rect.fromLTWH(.75, .10, .16, .18),
-    ]) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            r.left * size.width,
-            r.top * size.height,
-            r.width * size.width,
-            r.height * size.height,
-          ),
-          const Radius.circular(18),
-        ),
-        Paint()
-          ..color = isDark ? const Color(0xFF233026) : const Color(0xFFDCE7D4),
-      );
-    }
-    final river = Path()
-      ..moveTo(size.width * .88, 0)
-      ..cubicTo(
-        size.width * .40,
-        size.height * .35,
-        size.width,
-        size.height * .60,
-        size.width * .61,
-        size.height,
-      );
-    canvas.drawPath(
-      river,
-      Paint()
-        ..color = isDark ? const Color(0xFF1F363D) : const Color(0xFFCCE0E4)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 13,
-    );
-    final road = Paint()
-      ..color = isDark ? const Color(0xFF2B312E) : Colors.white
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round;
-    for (var i = -2; i < 9; i++) {
-      canvas.drawLine(point(i * .16, 0), point(i * .16 + .26, 1), road);
-      canvas.drawLine(point(0, i * .16), point(1, i * .16 - .26), road);
-    }
-    void label(String text, Offset position) {
-      final p = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(
-            color: isDark ? Colors.grey.shade400 : const Color(0xFF788075),
-            fontSize: 11,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      p.paint(canvas, position);
-    }
-
-    label('DAGO', point(.41, .48));
-    label('Cihapit', point(.10, .64));
-    label('Jl. Ir. H. Juanda', point(.36, .39));
-    label('Gedung Sate', point(.31, .90));
-    final origin = location(const Offset(.45, .57));
-    if (showRoute) {
-      final route = Path()
-        ..moveTo(origin.dx, origin.dy)
-        ..lineTo(
-          location(const Offset(.52, .55)).dx,
-          location(const Offset(.52, .55)).dy,
-        )
-        ..lineTo(
-          location(const Offset(.47, .35)).dx,
-          location(const Offset(.47, .35)).dy,
-        )
-        ..lineTo(location(destination).dx, location(destination).dy);
-      canvas.drawPath(
-        route,
-        Paint()
-          ..color = isDark ? const Color(0xFF2B312E) : Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 9,
-      );
-      canvas.drawPath(
-        route,
-        Paint()
-          ..color = _accent
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 5
-          ..strokeJoin = StrokeJoin.round,
-      );
-    }
-    canvas.drawCircle(origin, 17, Paint()..color = const Color(0x303197EF));
-    canvas.drawCircle(origin, 8, Paint()..color = Colors.white);
-    canvas.drawCircle(origin, 5, Paint()..color = Colors.blue);
-  }
-
-  @override
-  bool shouldRepaint(covariant _MapPainter oldDelegate) =>
-      oldDelegate.destination != destination ||
-      oldDelegate.showRoute != showRoute ||
-      oldDelegate.isDark != isDark;
+bool usableFix(Position p) {
+  final age = DateTime.now().difference(p.timestamp);
+  return p.accuracy > 0 &&
+      p.accuracy <= 50 &&
+      age.inSeconds >= -5 &&
+      age.inSeconds <= 20;
 }
