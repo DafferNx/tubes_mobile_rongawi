@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../features/profile/edit_profile_page.dart';
 import '../../features/restaurant/restaurant_detail_page.dart';
@@ -29,6 +30,9 @@ class _FoodCardState extends State<FoodCard> {
 
     return GestureDetector(
       onTap: () {
+        // Mencatat klik restoran & kategori ke ClickTracker (Tabel Trending)
+        ClickTracker.recordRestaurantClick(item);
+
         // Navigasi Mengirim Data ke Detail Restoran (Bagian Orang 2) - Modul 7
         Navigator.push(
           context,

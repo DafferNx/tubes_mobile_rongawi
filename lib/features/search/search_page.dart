@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/widgets/category_chip.dart';
 import '../../core/widgets/food_card.dart';
+import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
 import 'filter_bottom_sheet.dart';
@@ -130,7 +131,12 @@ class SearchPageState extends State<SearchPage> {
     final chipBg = isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade100;
     final borderColor = isDark ? Colors.grey.shade800 : Colors.grey.shade300;
 
-    return Scaffold(
+    return ValueListenableBuilder<int>(
+      valueListenable: ClickTracker.version,
+      builder: (context, _, _) {
+        final recommendedCategories = ClickTracker.getRecommendedCategories();
+
+        return Scaffold(
       backgroundColor: bgColor,
       body: SafeArea(
         bottom: false,
@@ -222,11 +228,12 @@ class SearchPageState extends State<SearchPage> {
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
-                children: kategoriKuliner.map((kategori) {
+                children: recommendedCategories.map((kategori) {
                   return CategoryChip(
                     label: kategori,
                     isSelected: selectedCategory == kategori,
                     onTap: () {
+                      ClickTracker.recordCategoryClick(kategori);
                       setState(() {
                         selectedCategory = kategori;
                       });
@@ -397,6 +404,8 @@ class SearchPageState extends State<SearchPage> {
           ),
         ),
       ),
+        );
+      },
     );
   }
 }
