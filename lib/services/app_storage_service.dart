@@ -92,6 +92,45 @@ class FavoriteRecord {
   );
 }
 
+class RatingRecord {
+  final String userId;
+  final String userName;
+  final String targetKey; // nama restoran atau 'menu:<nama_menu>'
+  final double rating; // 1.0 - 5.0
+  final String note;
+  final String updatedAt;
+
+  const RatingRecord({
+    required this.userId,
+    required this.userName,
+    required this.targetKey,
+    required this.rating,
+    this.note = '',
+    required this.updatedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'userId': userId,
+    'userName': userName,
+    'targetKey': targetKey,
+    'rating': rating,
+    'note': note,
+    'updatedAt': updatedAt,
+  };
+
+  factory RatingRecord.fromJson(Map<String, dynamic> json) => RatingRecord(
+    userId: (json['userId'] ?? 'guest').toString(),
+    userName: (json['userName'] ?? 'Pengguna').toString(),
+    targetKey: (json['targetKey'] ?? '').toString(),
+    rating: (json['rating'] is num)
+        ? (json['rating'] as num).toDouble()
+        : double.tryParse('${json['rating']}') ?? 5.0,
+    note: (json['note'] ?? '').toString(),
+    updatedAt: (json['updatedAt'] ?? DateTime.now().toIso8601String())
+        .toString(),
+  );
+}
+
 class AuthAccount {
   final String uid;
   final String fullName;
@@ -264,6 +303,7 @@ class PlaceSubmission {
 
   Restaurant toRestaurant() => Restaurant(
     name: name,
+    mapsUrl: mapsUrl,
     category: category,
     priceRange: priceRange.trim().isEmpty ? 'Rp15rb - Rp35rb' : priceRange,
     location: location,
@@ -388,6 +428,7 @@ class AppStorageService {
   static const _kFriendsKey = 'bf_friends_v1';
   static const _kFavoritesKey = 'bf_favorites_v1';
   static const _kTrendingKey = 'bf_trending_v1';
+  static const _kRatingsKey = 'bf_ratings_v1';
 
   static final List<AuthAccount> _seedAccounts = [
     const AuthAccount(
@@ -572,6 +613,10 @@ class AppStorageService {
   ValueNotifier<List<TrendingStat>> get trendingNotifier =>
       _trendingNotifier ??= ValueNotifier<List<TrendingStat>>([]);
 
+  ValueNotifier<List<RatingRecord>>? _ratingsNotifier;
+  ValueNotifier<List<RatingRecord>> get ratingsNotifier =>
+      _ratingsNotifier ??= ValueNotifier<List<RatingRecord>>([]);
+
   List<AuthAccount> _accounts = List<AuthAccount>.from(_seedAccounts);
   SharedPreferences? _prefs;
   bool _initialized = false;
@@ -686,6 +731,17 @@ class AppStorageService {
         _syncClickCountsToCatalog(stats);
       }
 
+      // 8. Load ratings (koleksi `ratings`)
+      final ratingsRaw = prefs.getString(_kRatingsKey);
+      if (ratingsRaw != null && ratingsRaw.isNotEmpty) {
+        final decoded = jsonDecode(ratingsRaw) as List<dynamic>;
+        final ratings = decoded
+            .map((e) => RatingRecord.fromJson(e as Map<String, dynamic>))
+            .toList();
+        ratingsNotifier.value = ratings;
+        _syncRatingsToCatalog(ratings);
+      }
+
       _initialized = true;
       UserProfileData.notifySettingsChanged();
     } catch (_) {
@@ -786,6 +842,29 @@ class AppStorageService {
     );
   }
 
+  Future<void> _saveRatings() async {
+    await _prefs?.setString(
+      _kRatingsKey,
+      jsonEncode(ratingsNotifier.value.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  void _syncRatingsToCatalog(List<RatingRecord> ratings) {
+    for (var i = 0; i < dummyRestaurants.length; i++) {
+      final rest = dummyRestaurants[i];
+      final target = rest.name.trim().toLowerCase();
+      final matched = ratings
+          .where((r) => r.targetKey.trim().toLowerCase() == target)
+          .toList();
+      if (matched.isNotEmpty) {
+        final sum = matched.fold<double>(0, (acc, r) => acc + r.rating);
+        final avg = ((rest.rating * 5) + sum) / (5 + matched.length);
+        final rounded = double.parse(avg.toStringAsFixed(1));
+        dummyRestaurants[i] = rest.copyWith(rating: rounded);
+      }
+    }
+  }
+
   void _syncClickCountsToCatalog(List<TrendingStat> stats) {
     final map = {for (final s in stats) s.restaurantName.toLowerCase(): s.clickCount};
     for (var i = 0; i < dummyRestaurants.length; i++) {
@@ -851,6 +930,99 @@ class AppStorageService {
     }
     favoritesNotifier.value = current;
     await _saveFavorites();
+  }
+
+  // -------------------- RATINGS (BAGIAN ORANG 2) --------------------
+
+  RatingRecord? getUserRatingRecord(String targetKey) {
+    final uid = _activeUserId;
+    final target = targetKey.trim().toLowerCase();
+    for (final r in ratingsNotifier.value) {
+      if (r.userId == uid && r.targetKey.trim().toLowerCase() == target) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  double? getUserRating(String targetKey) =>
+      getUserRatingRecord(targetKey)?.rating;
+
+  List<RatingRecord> getRatingsFor(String targetKey) {
+    final target = targetKey.trim().toLowerCase();
+    return ratingsNotifier.value
+        .where((r) => r.targetKey.trim().toLowerCase() == target)
+        .toList();
+  }
+
+  double getEffectiveRating(
+    String targetKey,
+    double baseRating, {
+    int baseWeight = 5,
+  }) {
+    final matched = getRatingsFor(targetKey);
+    if (matched.isEmpty) return baseRating;
+    final sum = matched.fold<double>(0, (acc, r) => acc + r.rating);
+    final avg = ((baseRating * baseWeight) + sum) / (baseWeight + matched.length);
+    return double.parse(avg.toStringAsFixed(1));
+  }
+
+  int getRatingCount(String targetKey, {int baseCount = 5}) {
+    return baseCount + getRatingsFor(targetKey).length;
+  }
+
+  Future<double> submitRating({
+    required String targetKey,
+    required double rating,
+    String note = '',
+    double? baseRating,
+  }) async {
+    final uid = _activeUserId;
+    final userName = UserProfileData.currentUser.isLoggedIn
+        ? UserProfileData.currentUser.fullName
+        : 'Tamu Bandung Foodies';
+    final target = targetKey.trim().toLowerCase();
+    final nowIso = DateTime.now().toIso8601String();
+    final clamped = rating.clamp(1.0, 5.0);
+
+    final current = List<RatingRecord>.from(ratingsNotifier.value);
+    final idx = current.indexWhere(
+      (r) => r.userId == uid && r.targetKey.trim().toLowerCase() == target,
+    );
+    final record = RatingRecord(
+      userId: uid,
+      userName: userName,
+      targetKey: targetKey.trim(),
+      rating: clamped,
+      note: note.trim(),
+      updatedAt: nowIso,
+    );
+
+    if (idx >= 0) {
+      current[idx] = record;
+    } else {
+      current.insert(0, record);
+    }
+
+    ratingsNotifier.value = current;
+    await _saveRatings();
+
+    // Update effective rating in dummyRestaurants catalog if this is a restaurant
+    double effective = clamped;
+    final restIdx = dummyRestaurants.indexWhere(
+      (r) => r.name.trim().toLowerCase() == target,
+    );
+    if (restIdx >= 0) {
+      final base = baseRating ?? dummyRestaurants[restIdx].rating;
+      effective = getEffectiveRating(targetKey, base);
+      dummyRestaurants[restIdx] = dummyRestaurants[restIdx].copyWith(
+        rating: effective,
+      );
+    } else if (baseRating != null) {
+      effective = getEffectiveRating(targetKey, baseRating);
+    }
+
+    return effective;
   }
 
   Future<void> recordRestaurantClick(Restaurant restaurant) async {
@@ -1239,5 +1411,6 @@ class AppStorageService {
     friendsNotifier.value = List<FriendProfile>.from(_seedFriends);
     favoritesNotifier.value = _seedFavorites();
     trendingNotifier.value = [];
+    ratingsNotifier.value = [];
   }
 }

@@ -71,9 +71,16 @@ class FirestoreService {
   /// Stream real-time daftar restoran dari Firestore.
   static Stream<List<Restaurant>> getRestaurantsStream() {
     return _restaurantsRef.snapshots().map((snapshot) {
-      return snapshot.docs
-          .map((doc) => Restaurant.fromJson(doc.data()))
-          .toList();
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        final point = data['coordinates'] ?? data['geoPoint'] ?? data['location'];
+        if (point is GeoPoint) {
+          data['latitude'] = point.latitude;
+          data['longitude'] = point.longitude;
+          if (data['location'] is GeoPoint) data.remove('location');
+        }
+        return Restaurant.fromJson(data);
+      }).toList();
     });
   }
 
@@ -125,6 +132,32 @@ class FirestoreService {
 
     if (restaurant.category != 'Semua') {
       await incrementCategoryClick(restaurant.category);
+    }
+  }
+
+  /// Menyimpan rating pengguna untuk restoran ke koleksi `ratings` & update rata-rata di `restaurants`.
+  static Future<void> saveRestaurantRating({
+    required String restaurantName,
+    required String userId,
+    required double rating,
+    required double newAverageRating,
+    String note = '',
+  }) async {
+    try {
+      final docKey = '${_docId(restaurantName)}_${_docId(userId)}';
+      await _db.collection('ratings').doc(docKey).set({
+        'restaurant_name': restaurantName,
+        'user_id': userId,
+        'rating': rating,
+        'note': note,
+        'updated_at': DateTime.now().toIso8601String(),
+      }, SetOptions(merge: true));
+
+      await _restaurantsRef.doc(_docId(restaurantName)).set({
+        'rating': newAverageRating,
+      }, SetOptions(merge: true));
+    } catch (_) {
+      // Abaikan jika Firebase belum aktif / offline; data tetap tersimpan lokal.
     }
   }
 }

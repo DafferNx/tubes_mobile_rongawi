@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +14,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/widgets/route_choices.dart';
 import '../../core/widgets/top_toast.dart';
+import '../../core/widgets/app_image.dart';
+import '../../data/click_tracker.dart';
+import '../../services/app_storage_service.dart';
+import 'map_catalog.dart';
+import 'destination_picker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
 import 'directions.dart';
@@ -63,7 +72,66 @@ class _MapsPageState extends State<MapsPage> {
   int request = 0, fix = 0, step = 0;
   String query = '', category = 'Semua';
   bool get following => tracking != null;
-  LatLng? get destination => pins[target?.name];
+  LatLng? get destination => target?.mapPoint;
+  final submissions = AppStorageService.instance.submissionsNotifier;
+  final chosenPins = <String, LatLng>{};
+  List<Restaurant> catalog = [];
+  Map<String, LatLng> targets = {};
+
+  Restaurant withChosenPin(Restaurant item) {
+    final pin = chosenPins[item.mapKey];
+    return pin == null
+        ? item
+        : item.copyWith(latitude: pin.latitude, longitude: pin.longitude);
+  }
+
+  void readCatalog() {
+    catalog = mapCatalog(ClickTracker.restaurants, [
+      for (final sub in submissions.value)
+        if (sub.status == 'approved') sub.toRestaurant(),
+    ]).map(withChosenPin).toList();
+    targets = {for (final item in catalog) item.mapKey: ?item.mapPoint};
+  }
+
+  void catalogChanged() {
+    final previous = targets;
+    final before = destination;
+    setState(() {
+      readCatalog();
+      if (!following && target != null) {
+        target =
+            catalog.where((r) => r.mapKey == target!.mapKey).firstOrNull ??
+            target;
+      }
+    });
+    if (mapEquals(previous, targets)) return;
+    if (target == null) {
+      if (widget.active && origin != null) {
+        refreshEstimates();
+      } else {
+        batch++;
+        estimateTimer?.cancel();
+        estimates = {};
+        estimating = false;
+      }
+    } else if (!following && before != destination) {
+      select(target);
+    }
+  }
+
+  Future<void> chooseDestination(Restaurant place) async {
+    final pin = await Navigator.of(context, rootNavigator: true).push<LatLng>(
+      MaterialPageRoute(
+        builder: (_) =>
+            DestinationPicker(place: place, initial: destination ?? origin),
+      ),
+    );
+    if (!mounted || pin == null || target?.mapKey != place.mapKey) return;
+    chosenPins[place.mapKey] = pin;
+    readCatalog();
+    select(withChosenPin(place));
+  }
+
   String tr(String id, String en, [String? su]) =>
       UserProfileData.tr(id, en, su);
 
@@ -71,6 +139,14 @@ class _MapsPageState extends State<MapsPage> {
   void initState() {
     super.initState();
     target = widget.initialRestaurant;
+    readCatalog();
+    if (target != null) {
+      target =
+          catalog.where((r) => r.mapKey == target!.mapKey).firstOrNull ??
+          target;
+    }
+    ClickTracker.version.addListener(catalogChanged);
+    submissions.addListener(catalogChanged);
     checkLocationSource();
     refreshIfAllowed();
   }
@@ -107,8 +183,12 @@ class _MapsPageState extends State<MapsPage> {
       measuring?.cancel();
       fix++;
       locating = false;
-    } else if (widget.active && !oldWidget.active && !manual) {
-      refreshIfAllowed();
+    } else if (widget.active && !oldWidget.active) {
+      if (!manual) {
+        refreshIfAllowed();
+      } else if (target == null && estimates.isEmpty) {
+        refreshEstimates();
+      }
     }
   }
 
@@ -119,6 +199,8 @@ class _MapsPageState extends State<MapsPage> {
 
   @override
   void dispose() {
+    ClickTracker.version.removeListener(catalogChanged);
+    submissions.removeListener(catalogChanged);
     stopTracking();
     measuring?.cancel();
     estimateTimer?.cancel();
@@ -148,7 +230,7 @@ class _MapsPageState extends State<MapsPage> {
     if (item == null) {
       if (origin != null) refreshEstimates();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && target == null) fit(pins.values.toList());
+        if (mounted && target == null) fit(targets.values.toList());
       });
     } else if (destination != null) {
       map.move(destination!, 16);
@@ -183,7 +265,14 @@ class _MapsPageState extends State<MapsPage> {
     final start = origin, travel = mode;
     final id = ++batch;
     estimateTimer?.cancel();
-    if (start == null) return;
+    if (start == null || targets.isEmpty) {
+      setState(() {
+        estimates = {};
+        estimating = false;
+      });
+      return;
+    }
+    final snapshot = targets;
     setState(() {
       estimates = {};
       estimating = true;
@@ -191,7 +280,7 @@ class _MapsPageState extends State<MapsPage> {
     estimateTimer = Timer(const Duration(milliseconds: 350), () async {
       Map<String, Estimate> data;
       try {
-        data = await nearbyEstimates(client, start, travel);
+        data = await nearbyEstimates(client, start, travel, targets: snapshot);
       } catch (_) {
         data = {};
       }
@@ -223,7 +312,7 @@ class _MapsPageState extends State<MapsPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || origin != point || target != null) return;
         final nearby =
-            pins.values.where((p) => meters(p, point) < 5000).toList()
+            targets.values.where((p) => meters(p, point) < 5000).toList()
               ..sort((a, b) => meters(a, point).compareTo(meters(b, point)));
         fit([point, ...nearby.take(3)]);
       });
@@ -406,10 +495,9 @@ class _MapsPageState extends State<MapsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final places = dummyRestaurants
+    final places = catalog
         .where(
           (r) =>
-              pins.containsKey(r.name) &&
               (category == 'Semua' || r.category == category) &&
               '${r.name} ${r.category} ${r.address}'.toLowerCase().contains(
                 query,
@@ -417,11 +505,16 @@ class _MapsPageState extends State<MapsPage> {
         )
         .toList();
     double distance(Restaurant r) =>
-        estimates[r.name]?.meters ?? meters(origin!, pins[r.name]!);
+        estimates[r.mapKey]?.meters ?? meters(origin!, targets[r.mapKey]!);
     if (origin != null) {
       places.sort((a, b) {
-        if (estimates.containsKey(a.name) != estimates.containsKey(b.name)) {
-          return estimates.containsKey(a.name) ? -1 : 1;
+        if (!targets.containsKey(a.mapKey)) {
+          return targets.containsKey(b.mapKey) ? 1 : 0;
+        }
+        if (!targets.containsKey(b.mapKey)) return -1;
+        if (estimates.containsKey(a.mapKey) !=
+            estimates.containsKey(b.mapKey)) {
+          return estimates.containsKey(a.mapKey) ? -1 : 1;
         }
         return distance(a).compareTo(distance(b));
       });
@@ -480,7 +573,7 @@ class _MapsPageState extends State<MapsPage> {
                                             final points = selected == null
                                                 ? [
                                                     for (final item in places)
-                                                      pins[item.name]!,
+                                                      ?targets[item.mapKey],
                                                   ]
                                                 : [
                                                     ?origin,
@@ -755,7 +848,7 @@ class _MapsPageState extends State<MapsPage> {
             style: TextStyle(color: muted, fontSize: 12),
           ),
         ),
-      if (origin != null && !estimating && estimates.length < pins.length)
+      if (origin != null && !estimating && estimates.length < targets.length)
         TextButton.icon(
           onPressed: refreshEstimates,
           icon: const Icon(Icons.refresh),
@@ -777,7 +870,10 @@ class _MapsPageState extends State<MapsPage> {
           ],
         ),
       for (final item in places)
-        placeCard(item, origin == null ? null : distance(item)),
+        placeCard(
+          item,
+          origin == null || item.mapPoint == null ? null : distance(item),
+        ),
     ],
   );
   void resize(double size) => sheet.animateTo(
@@ -882,7 +978,10 @@ class _MapsPageState extends State<MapsPage> {
     padding: EdgeInsets.fromLTRB(extent >= .75 ? 0 : 16, 2, 12, 8),
     child: Row(
       children: [
-        for (final c in kategoriKuliner)
+        for (final c in {
+          ...kategoriKuliner,
+          ...catalog.map((item) => item.category),
+        })
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: Material(
@@ -896,10 +995,9 @@ class _MapsPageState extends State<MapsPage> {
                   FocusScope.of(context).unfocus();
                   setState(() => category = c);
                   final points = [
-                    for (final item in dummyRestaurants)
-                      if ((c == 'Semua' || item.category == c) &&
-                          pins.containsKey(item.name))
-                        pins[item.name]!,
+                    for (final item in catalog)
+                      if (c == 'Semua' || item.category == c)
+                        ?targets[item.mapKey],
                   ];
                   if (points.isNotEmpty && extent < .7) fit(points);
                 },
@@ -945,10 +1043,11 @@ class _MapsPageState extends State<MapsPage> {
     mapController: map,
     options: MapOptions(
       initialCenter: destination ?? const LatLng(-6.906, 107.613),
-      initialZoom: 16,
-      initialCameraFit: destination == null
+      initialZoom: destination == null ? 13 : 16,
+      initialCameraFit: destination == null && targets.length > 1
           ? CameraFit.coordinates(
-              coordinates: pins.values.toList(),
+              coordinates: targets.values.toList(),
+              maxZoom: 17,
               padding: fitPadding,
             )
           : null,
@@ -994,9 +1093,9 @@ class _MapsPageState extends State<MapsPage> {
       MarkerLayer(
         markers: [
           for (final item in target == null ? places : [target!])
-            if (pins[item.name] != null)
+            if (item.mapPoint case final point?)
               Marker(
-                point: pins[item.name]!,
+                point: point,
                 width: 46,
                 height: 46,
                 alignment: Alignment.topCenter,
@@ -1081,8 +1180,8 @@ class _MapsPageState extends State<MapsPage> {
   };
 
   Widget placeCard(Restaurant item, double? distance) {
-    final estimate = estimates[item.name];
-    final approximate = approximatePins.contains(item.name);
+    final estimate = estimates[item.mapKey];
+    final approximate = item.isApproximate;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
@@ -1113,8 +1212,8 @@ class _MapsPageState extends State<MapsPage> {
                   borderRadius: BorderRadius.circular(14),
                   child: Stack(
                     children: [
-                      Image.asset(
-                        item.imageUrl,
+                      AppImage(
+                        path: item.imageUrl,
                         width: 80,
                         height: 84,
                         fit: BoxFit.cover,
@@ -1200,9 +1299,15 @@ class _MapsPageState extends State<MapsPage> {
                             ),
                           ],
                         ),
-                      if (approximate)
+                      if (item.mapPoint == null ||
+                          approximate ||
+                          chosenPins.containsKey(item.mapKey))
                         Text(
-                          'Pin perkiraan',
+                          item.mapPoint == null
+                              ? 'Pilih titik tujuan'
+                              : approximate
+                              ? 'Pin perkiraan'
+                              : 'Pin pilihanmu',
                           style: TextStyle(fontSize: 11, color: muted),
                         ),
                     ],
@@ -1292,8 +1397,8 @@ class _MapsPageState extends State<MapsPage> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Image.asset(
-              place.imageUrl,
+            child: AppImage(
+              path: place.imageUrl,
               width: 54,
               height: 54,
               fit: BoxFit.cover,
@@ -1416,12 +1521,19 @@ class _MapsPageState extends State<MapsPage> {
               ),
             ],
           ),
+        if (destination != null &&
+            (place.isApproximate || chosenPins.containsKey(place.mapKey)))
+          TextButton.icon(
+            onPressed: () => chooseDestination(place),
+            icon: const Icon(Icons.edit_location_alt_outlined),
+            label: const Text('Sesuaikan titik tujuan'),
+          ),
         Text(
           destination == null
-              ? 'Koordinat belum tersedia.'
+              ? 'Lokasi belum tercatat. Tentukan titik di peta atau cari alamat di Google Maps.'
               : origin == null
               ? 'Gunakan GPS atau tekan lama di peta untuk pilih titik awal.'
-              : '$originLabel${approximatePins.contains(place.name) ? " • Pin tujuan perkiraan" : ""}',
+              : '$originLabel${place.isApproximate ? " • Pin tujuan perkiraan" : ""}',
           style: TextStyle(color: muted, fontSize: 12),
         ),
         const SizedBox(height: 8),
@@ -1451,16 +1563,19 @@ class _MapsPageState extends State<MapsPage> {
               restaurant: place,
               mode: mode,
               origin: manual ? origin : null,
-              routeLabel:
-                  origin == null ||
-                      (result == null && error == null && !loading)
+              routeLabel: destination == null
+                  ? 'Pilih titik tujuan'
+                  : origin == null ||
+                        (result == null && error == null && !loading)
                   ? 'Gunakan GPS untuk rute'
                   : error != null
                   ? 'Coba lagi'
                   : manual
                   ? 'Lihat petunjuk di aplikasi'
                   : 'Mulai navigasi di aplikasi',
-              onRoute: destination == null || loading || locating
+              onRoute: destination == null
+                  ? () => chooseDestination(place)
+                  : loading || locating
                   ? null
                   : origin == null
                   ? locate
