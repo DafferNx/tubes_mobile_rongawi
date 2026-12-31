@@ -322,7 +322,9 @@ class SearchPageState extends State<SearchPage> {
                   if (searchController.text.isNotEmpty ||
                       selectedCategory != 'Semua' ||
                       selectedLocation != 'Semua Lokasi' ||
-                      selectedRating > 0.0) ...[
+                      selectedRating > 0.0 ||
+                      selectedPriceRange.start > 10000 ||
+                      selectedPriceRange.end < 100000) ...[
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: resetPencarian,
