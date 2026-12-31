@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:tubes_mobile_rongawi/data/dummy_restaurants.dart';
 import 'package:tubes_mobile_rongawi/features/maps/directions.dart';
+import 'package:tubes_mobile_rongawi/features/maps/map_catalog.dart';
 
 void main() {
   test('Setiap restoran punya pin dan tautan Google Maps', () {

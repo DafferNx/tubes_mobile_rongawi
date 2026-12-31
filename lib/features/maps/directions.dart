@@ -5,17 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../data/dummy_restaurants.dart';
 
-// OSM nodes 4368837989, 12843721485 and 11991064803 respectively for
-// Cuanki, Kopi and Bu Imas. Two catalogue entries only have street-level pins.
-const approximatePins = {'Seblak Mercon Bandung', 'Mie Ayam Cipaganti'};
-const pins = {
-  'Seblak Mercon Bandung': LatLng(-6.8921, 107.6135),
-  'Bakso Cuanki Serayu': LatLng(-6.9090714, 107.6257541),
-  'Kopi Toko Djawa': LatLng(-6.9174913, 107.6092602),
-  'Mie Ayam Cipaganti': LatLng(-6.8948316, 107.6024421),
-  'Warung Nasi Ibu Imas': LatLng(-6.925889, 107.6072538),
-  'Sejiwa Coffee': LatLng(-6.90437, 107.61858),
-};
+import 'map_catalog.dart';
 
 enum Travel {
   motor('Motor', 'motor_scooter', 'two-wheeler'),
@@ -27,10 +17,10 @@ enum Travel {
 }
 
 Uri googleDirections(Restaurant place, Travel mode, LatLng? origin) {
-  final point = pins[place.name];
+  final point = place.mapPoint;
   return Uri.https('www.google.com', '/maps/dir/', {
     'api': '1',
-    'destination': point == null || approximatePins.contains(place.name)
+    'destination': point == null || place.isApproximate
         ? '${place.name}, ${place.address}'
         : '${point.latitude},${point.longitude}',
     'travelmode': mode.google,
@@ -49,16 +39,18 @@ typedef Estimate = ({int minutes, double meters});
 Future<Map<String, Estimate>> nearbyEstimates(
   http.Client client,
   LatLng start,
-  Travel mode,
-) async {
-  final names = pins.keys.toList();
+  Travel mode, {
+  Map<String, LatLng> targets = pins,
+}) async {
+  if (targets.isEmpty) return {};
+  final names = targets.keys.toList();
   final url = Uri.https('valhalla1.openstreetmap.de', '/sources_to_targets', {
     'json': jsonEncode({
       'sources': [
         {'lat': start.latitude, 'lon': start.longitude},
       ],
       'targets': [
-        for (final p in pins.values) {'lat': p.latitude, 'lon': p.longitude},
+        for (final p in targets.values) {'lat': p.latitude, 'lon': p.longitude},
       ],
       'costing': mode.costing,
       'units': 'kilometers',
