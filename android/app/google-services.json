@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "709521228862",
+    "project_id": "tubes-mobile-rongawi",
+    "storage_bucket": "tubes-mobile-rongawi.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:709521228862:android:8044ee43a6d113f1fa7d6f",
+        "android_client_info": {
+          "package_name": "com.example.tubes_mobile_rongawi"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAboVtMXopEy_vjDRyksS3v1kcQgD9By0M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
