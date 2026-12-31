@@ -10,6 +10,9 @@ class Restaurant {
   final String openHours;
   final String description;
   final int clickCount;
+  final double? latitude;
+  final double? longitude;
+  final String mapsUrl;
 
   const Restaurant({
     required this.name,
@@ -23,6 +26,9 @@ class Restaurant {
     this.openHours = '10.00 - 22.00 WIB',
     this.description = 'Tempat makan rekomendasi di kawasan Bandung.',
     this.clickCount = 0,
+    this.latitude,
+    this.longitude,
+    this.mapsUrl = '',
   });
 
   Restaurant copyWith({
@@ -37,6 +43,9 @@ class Restaurant {
     String? openHours,
     String? description,
     int? clickCount,
+    double? latitude,
+    double? longitude,
+    String? mapsUrl,
   }) => Restaurant(
     name: name ?? this.name,
     category: category ?? this.category,
@@ -49,6 +58,9 @@ class Restaurant {
     openHours: openHours ?? this.openHours,
     description: description ?? this.description,
     clickCount: clickCount ?? this.clickCount,
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
+    mapsUrl: mapsUrl ?? this.mapsUrl,
   );
 
   Map<String, dynamic> toJson() => {
@@ -63,9 +75,17 @@ class Restaurant {
     'openHours': openHours,
     'description': description,
     'clickCount': clickCount,
+    if (latitude != null && longitude != null) ...{
+      'latitude': latitude,
+      'longitude': longitude,
+    },
+    if (mapsUrl.isNotEmpty) 'mapsUrl': mapsUrl,
   };
 
   factory Restaurant.fromJson(Map<String, dynamic> json) => Restaurant(
+    latitude: double.tryParse('${json['latitude'] ?? json['lat']}'),
+    longitude: double.tryParse('${json['longitude'] ?? json['lng'] ?? json['lon']}'),
+    mapsUrl: (json['mapsUrl'] ?? '').toString(),
     name: (json['name'] ?? '').toString(),
     category: (json['category'] ?? 'Sunda').toString(),
     priceRange: (json['priceRange'] ?? 'Rp15rb - Rp30rb').toString(),

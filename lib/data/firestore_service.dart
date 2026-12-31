@@ -71,9 +71,16 @@ class FirestoreService {
   /// Stream real-time daftar restoran dari Firestore.
   static Stream<List<Restaurant>> getRestaurantsStream() {
     return _restaurantsRef.snapshots().map((snapshot) {
-      return snapshot.docs
-          .map((doc) => Restaurant.fromJson(doc.data()))
-          .toList();
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        final point = data['coordinates'] ?? data['geoPoint'] ?? data['location'];
+        if (point is GeoPoint) {
+          data['latitude'] = point.latitude;
+          data['longitude'] = point.longitude;
+          if (data['location'] is GeoPoint) data.remove('location');
+        }
+        return Restaurant.fromJson(data);
+      }).toList();
     });
   }
 

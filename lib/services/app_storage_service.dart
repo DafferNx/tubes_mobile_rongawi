@@ -303,6 +303,7 @@ class PlaceSubmission {
 
   Restaurant toRestaurant() => Restaurant(
     name: name,
+    mapsUrl: mapsUrl,
     category: category,
     priceRange: priceRange.trim().isEmpty ? 'Rp15rb - Rp35rb' : priceRange,
     location: location,
