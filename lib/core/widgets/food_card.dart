@@ -3,23 +3,20 @@ import 'package:flutter/material.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../features/profile/edit_profile_page.dart';
 import '../../features/restaurant/restaurant_detail_page.dart';
+import '../../services/app_storage_service.dart';
+import 'app_image.dart';
 
-class FoodCard extends StatefulWidget {
+class FoodCard extends StatelessWidget {
   final Restaurant restaurant;
 
   const FoodCard({super.key, required this.restaurant});
 
   @override
-  State<FoodCard> createState() => _FoodCardState();
-}
-
-class _FoodCardState extends State<FoodCard> {
-  bool isFavorite = false;
-
-  @override
   Widget build(BuildContext context) {
-    final item = widget.restaurant;
-    final isDark = UserProfileData.isDarkMode;
+    final item = restaurant;
+    final isDark =
+        Theme.of(context).brightness == Brightness.dark ||
+        UserProfileData.isDarkMode;
     final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
     final borderColor = isDark ? Colors.grey.shade800 : Colors.grey.shade200;
     final shadowColor = isDark
@@ -29,6 +26,7 @@ class _FoodCardState extends State<FoodCard> {
 
     return GestureDetector(
       onTap: () {
+        AppStorageService.instance.recordRestaurantClick(item);
         // Navigasi Mengirim Data ke Detail Restoran (Bagian Orang 2) - Modul 7
         Navigator.push(
           context,
@@ -58,25 +56,23 @@ class _FoodCardState extends State<FoodCard> {
             Expanded(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  item.imageUrl,
+                child: AppImage(
+                  path: item.imageUrl,
                   width: double.infinity,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      width: double.infinity,
-                      color: isDark
-                          ? Colors.orange.withValues(alpha: 0.15)
-                          : Colors.orange.shade50,
-                      child: const Center(
-                        child: Icon(
-                          Icons.fastfood,
-                          size: 36,
-                          color: Colors.orange,
-                        ),
+                  fallback: Container(
+                    width: double.infinity,
+                    color: isDark
+                        ? Colors.orange.withValues(alpha: 0.15)
+                        : Colors.orange.shade50,
+                    child: const Center(
+                      child: Icon(
+                        Icons.fastfood,
+                        size: 36,
+                        color: Colors.orange,
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -98,7 +94,7 @@ class _FoodCardState extends State<FoodCard> {
             // Rating & Kategori/Lokasi
             Row(
               children: [
-                const Icon(Icons.star, color: Colors.amber, size: 15),
+                const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
                 const SizedBox(width: 4),
                 Text(
                   '${item.rating}',
@@ -137,21 +133,27 @@ class _FoodCardState extends State<FoodCard> {
                     ),
                   ),
                 ),
-                GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      isFavorite = !isFavorite;
-                    });
+                ValueListenableBuilder<List<FavoriteRecord>>(
+                  valueListenable: AppStorageService.instance.favoritesNotifier,
+                  builder: (context, _, _) {
+                    final isFav = AppStorageService.instance.isFavorite(
+                      item.name,
+                    );
+                    return GestureDetector(
+                      onTap: () {
+                        AppStorageService.instance.toggleFavorite(item.name);
+                      },
+                      child: CircleAvatar(
+                        radius: 14,
+                        backgroundColor: Colors.orange,
+                        child: Icon(
+                          isFav ? Icons.favorite : Icons.favorite_border,
+                          color: Colors.white,
+                          size: 15,
+                        ),
+                      ),
+                    );
                   },
-                  child: CircleAvatar(
-                    radius: 14,
-                    backgroundColor: Colors.orange,
-                    child: Icon(
-                      isFavorite ? Icons.favorite : Icons.favorite_border,
-                      color: Colors.white,
-                      size: 15,
-                    ),
-                  ),
                 ),
               ],
             ),

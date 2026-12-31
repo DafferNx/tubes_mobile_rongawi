@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
+import '../../core/widgets/app_image.dart';
+import '../../core/widgets/top_toast.dart';
 import '../../navigation/main_scaffold.dart';
-
-import '../community/demo_pages.dart';
+import '../../services/app_storage_service.dart';
+import '../../services/notification_service.dart';
 
 import '../auth/login_page.dart';
+import '../community/demo_pages.dart';
+import '../community/submission_history_page.dart';
 import '../reviews/reviews_page.dart';
 import 'edit_profile_page.dart';
 
@@ -18,17 +23,297 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  bool _notifPromo = true;
-  bool _autoLocation = true;
   String _cacheSize = '24.8 MB';
 
   bool get _isDark => UserProfileData.currentUser.isDark;
   String get _lang => UserProfileData.currentUser.language;
+  bool get _notifPromo => UserProfileData.currentUser.notificationsEnabled;
+  bool get _autoLocation => UserProfileData.currentUser.autoLocation;
 
   String _tr(String id, String en, [String? su]) {
     if (_lang == 'English') return en;
-    if (_lang == 'Sunda') return su ?? id;
     return id;
+  }
+
+  void _requireLogin(String featureName, VoidCallback onAllowed) {
+    if (UserProfileData.currentUser.isLoggedIn) {
+      onAllowed();
+      return;
+    }
+
+    final sheetBg = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
+    final textColor = _isDark ? Colors.white : Colors.black87;
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: sheetBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: _isDark
+                    ? Colors.orange.withValues(alpha: 0.16)
+                    : Colors.orange.shade50,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.lock_person_outlined,
+                color: Colors.orange,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _tr('Login Diperlukan', 'Sign In Required', 'Peryogi Lebet'),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: textColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          _tr(
+            'Untuk menggunakan fitur $featureName, silakan masuk ke akun Bandung Foodies terlebih dahulu.',
+            'Please sign in to your Bandung Foodies account to use $featureName.',
+            'Pikeun nganggo fitur $featureName, mangga lebet heula ka akun Bandung Foodies.',
+          ),
+          style: TextStyle(fontSize: 13.5, color: textColor, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(
+              _tr('Nanti Saja', 'Maybe Later', 'Engké Waé'),
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+              );
+            },
+            child: Text(
+              _tr('Masuk', 'Sign In', 'Lebet'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleNotifikasi(bool value) async {
+    if (value) {
+      await NotificationService.instance.requestPermission();
+      UserProfileData.currentUser.notificationsEnabled = true;
+      await AppStorageService.instance.persistCurrentUser();
+      await NotificationService.instance.showNotification(
+        title: 'Bandung Foodies',
+        body: _tr(
+          'Notifikasi kuliner aktif! Kamu akan menerima info pengajuan & kuliner baru.',
+          'Culinary notifications enabled! You will receive submission & new spot updates.',
+          'Notifikasi kuliner aktip! Anjeun bakal nampi béja pangajuan & kuliner énggal.',
+        ),
+      );
+      if (mounted) {
+        setState(() {});
+        _tampilkanNotifikasiSukses(
+          _tr(
+            'Notifikasi HP berhasil diaktifkan',
+            'Device notifications enabled',
+            'Notifikasi HP hasil diaktipkeun',
+          ),
+        );
+      }
+    } else {
+      UserProfileData.currentUser.notificationsEnabled = false;
+      await AppStorageService.instance.persistCurrentUser();
+      if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  Future<void> _toggleLokasiOtomatis(bool value) async {
+    if (!value) {
+      UserProfileData.currentUser.autoLocation = false;
+      await AppStorageService.instance.persistCurrentUser();
+      if (mounted) setState(() {});
+      return;
+    }
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        _showSettingsDialog(
+          title: _tr(
+            'Layanan Lokasi Nonaktif',
+            'Location Service Disabled',
+            'Layanan Lokasi Nonaktif',
+          ),
+          message: _tr(
+            'Aktifkan GPS / layanan lokasi di pengaturan HP agar aplikasi bisa mendeteksi kuliner terdekat.',
+            'Enable GPS / location services in device settings to detect nearby culinary spots.',
+            'Aktipkeun GPS di pangaturan HP pikeun mendeteksi kuliner caket.',
+          ),
+          actionLabel: _tr(
+            'Buka Pengaturan',
+            'Open Settings',
+            'Buka Pangaturan',
+          ),
+          onOpen: () => Geolocator.openLocationSettings(),
+        );
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        _showSettingsDialog(
+          title: _tr(
+            'Izin Lokasi Ditolak Permanen',
+            'Location Permission Permanently Denied',
+            'Idin Lokasi Ditolak Permanén',
+          ),
+          message: _tr(
+            'Buka pengaturan aplikasi untuk mengizinkan akses lokasi Bandung Foodies.',
+            'Open app settings to grant location permission for Bandung Foodies.',
+            'Buka pangaturan aplikasi pikeun ngidinan aksés lokasi.',
+          ),
+          actionLabel: _tr('Pengaturan Aplikasi', 'App Settings', 'Pangaturan'),
+          onOpen: () => Geolocator.openAppSettings(),
+        );
+        return;
+      }
+
+      if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
+        UserProfileData.currentUser.autoLocation = true;
+        await AppStorageService.instance.persistCurrentUser();
+        if (mounted) {
+          setState(() {});
+          _tampilkanNotifikasiSukses(
+            _tr(
+              'Izin lokasi aktif! Rekomendasi terdekat siap digunakan.',
+              'Location enabled! Nearby recommendations are ready.',
+              'Idin lokasi aktip! Rékoméndasi caket siap dianggo.',
+            ),
+          );
+        }
+      } else {
+        UserProfileData.currentUser.autoLocation = false;
+        await AppStorageService.instance.persistCurrentUser();
+        if (mounted) {
+          setState(() {});
+          showTopToast(
+            context,
+            _tr(
+              'Izin lokasi ditolak oleh pengguna.',
+              'Location permission was denied.',
+              'Idin lokasi ditolak ku pamaké.',
+            ),
+            backgroundColor: Colors.orange.shade800,
+            icon: Icons.location_off_outlined,
+          );
+        }
+      }
+    } catch (_) {
+      UserProfileData.currentUser.autoLocation = false;
+      await AppStorageService.instance.persistCurrentUser();
+      if (mounted) {
+        setState(() {});
+        showTopToast(
+          context,
+          _tr(
+            'Tidak dapat meminta izin lokasi pada perangkat ini.',
+            'Unable to request location permission on this device.',
+            'Teu tiasa nyuhunkeun idin lokasi dina alat ieu.',
+          ),
+          backgroundColor: Colors.red.shade600,
+          icon: Icons.error_outline,
+        );
+      }
+    }
+  }
+
+  void _showSettingsDialog({
+    required String title,
+    required String message,
+    required String actionLabel,
+    required Future<bool> Function() onOpen,
+  }) {
+    final sheetBg = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
+    final textColor = _isDark ? Colors.white : Colors.black87;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: sheetBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 16,
+            color: textColor,
+          ),
+        ),
+        content: Text(
+          message,
+          style: TextStyle(fontSize: 13.5, color: textColor),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(
+              _tr('Tutup', 'Close', 'Tutup'),
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              await onOpen();
+            },
+            child: Text(
+              actionLabel,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _bukaEditProfil() async {
@@ -180,14 +465,20 @@ class _ProfilePageState extends State<ProfilePage> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () {
+                  onPressed: () async {
                     if (formKey.currentState!.validate()) {
-                      setState(() {
-                        user.email = emailController.text.trim();
-                      });
                       Navigator.pop(dialogContext);
+                      await AppStorageService.instance.updateEmail(
+                        emailController.text.trim(),
+                      );
+                      if (!mounted) return;
+                      setState(() {});
                       _tampilkanNotifikasiSukses(
-                        'Alamat email berhasil diubah!',
+                        _tr(
+                          'Alamat email berhasil diubah!',
+                          'Email address updated!',
+                          'Alamat email hasil diganti!',
+                        ),
                       );
                     }
                   },
@@ -345,14 +636,20 @@ class _ProfilePageState extends State<ProfilePage> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () {
+                  onPressed: () async {
                     if (formKey.currentState!.validate()) {
-                      setState(() {
-                        user.phone = phoneController.text.trim();
-                      });
                       Navigator.pop(dialogContext);
+                      await AppStorageService.instance.updatePhone(
+                        phoneController.text.trim(),
+                      );
+                      if (!mounted) return;
+                      setState(() {});
                       _tampilkanNotifikasiSukses(
-                        'Nomor telepon berhasil diperbarui!',
+                        _tr(
+                          'Nomor telepon berhasil diperbarui!',
+                          'Phone number updated!',
+                          'Nomor telepon hasil dianyarkeun!',
+                        ),
                       );
                     }
                   },
@@ -567,13 +864,19 @@ class _ProfilePageState extends State<ProfilePage> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () {
+                  onPressed: () async {
                     if (formKey.currentState!.validate()) {
-                      UserProfileData.currentUser.password =
-                          newPassController.text;
                       Navigator.pop(dialogContext);
+                      await AppStorageService.instance.updatePassword(
+                        newPassController.text,
+                      );
+                      if (!mounted) return;
                       _tampilkanNotifikasiSukses(
-                        'Password berhasil diperbarui!',
+                        _tr(
+                          'Password berhasil diperbarui!',
+                          'Password updated successfully!',
+                          'Password hasil dianyarkeun!',
+                        ),
                       );
                     }
                   },
@@ -594,19 +897,11 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _tampilkanNotifikasiSukses(String pesan) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle, color: Colors.white, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: Text(pesan)),
-          ],
-        ),
-        backgroundColor: Colors.green.shade600,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
+    showTopToast(
+      context,
+      pesan,
+      backgroundColor: Colors.green.shade600,
+      icon: Icons.check_circle,
     );
   }
 
@@ -614,7 +909,6 @@ class _ProfilePageState extends State<ProfilePage> {
     final daftarBahasa = [
       {'label': 'Indonesia', 'sub': 'Bahasa Indonesia'},
       {'label': 'English', 'sub': 'English'},
-      {'label': 'Sunda', 'sub': 'Basa Sunda'},
     ];
 
     final sheetBg = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
@@ -690,11 +984,13 @@ class _ProfilePageState extends State<ProfilePage> {
                       trailing: aktif
                           ? const Icon(Icons.check_circle, color: Colors.orange)
                           : null,
-                      onTap: () {
+                      onTap: () async {
+                        Navigator.pop(sheetContext);
                         setState(() {
                           UserProfileData.currentUser.language = nama;
                         });
-                        Navigator.pop(sheetContext);
+                        await AppStorageService.instance.persistCurrentUser();
+                        if (!mounted) return;
                         _tampilkanNotifikasiSukses(
                           _tr(
                             'Bahasa diubah ke $nama',
@@ -805,11 +1101,13 @@ class _ProfilePageState extends State<ProfilePage> {
                       trailing: aktif
                           ? const Icon(Icons.check_circle, color: Colors.orange)
                           : null,
-                      onTap: () {
+                      onTap: () async {
+                        Navigator.pop(sheetContext);
                         setState(() {
                           UserProfileData.currentUser.theme = nama;
                         });
-                        Navigator.pop(sheetContext);
+                        await AppStorageService.instance.persistCurrentUser();
+                        if (!mounted) return;
                         _tampilkanNotifikasiSukses(
                           _tr(
                             'Tema diubah ke $nama',
@@ -1251,23 +1549,19 @@ class _ProfilePageState extends State<ProfilePage> {
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              onPressed: () {
+              onPressed: () async {
                 Navigator.pop(dialogContext);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      _tr(
-                        'Berhasil keluar dari akun.',
-                        'Successfully logged out.',
-                        'Hasil kaluar ti akun.',
-                      ),
-                    ),
-                    backgroundColor: Colors.orange.shade800,
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                await AppStorageService.instance.logout();
+                if (!mounted) return;
+                showTopToast(
+                  context,
+                  _tr(
+                    'Berhasil keluar dari akun.',
+                    'Successfully logged out.',
+                    'Hasil kaluar ti akun.',
                   ),
+                  backgroundColor: Colors.orange.shade800,
+                  icon: Icons.logout,
                 );
                 Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
                   MaterialPageRoute(builder: (context) => const LoginPage()),
@@ -1346,23 +1640,19 @@ class _ProfilePageState extends State<ProfilePage> {
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              onPressed: () {
+              onPressed: () async {
                 Navigator.pop(dialogContext);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      _tr(
-                        'Akun kamu telah berhasil dihapus.',
-                        'Your account has been permanently deleted.',
-                        'Akun anjeun parantos hasil dihapus.',
-                      ),
-                    ),
-                    backgroundColor: Colors.red.shade700,
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                await AppStorageService.instance.deleteCurrentAccount();
+                if (!mounted) return;
+                showTopToast(
+                  context,
+                  _tr(
+                    'Akun kamu telah berhasil dihapus.',
+                    'Your account has been permanently deleted.',
+                    'Akun anjeun parantos hasil dihapus.',
                   ),
+                  backgroundColor: Colors.red.shade700,
+                  icon: Icons.delete_forever_outlined,
                 );
                 Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
                   MaterialPageRoute(builder: (context) => const LoginPage()),
@@ -1388,9 +1678,6 @@ class _ProfilePageState extends State<ProfilePage> {
     final user = UserProfileData.currentUser;
     final bgColor = _isDark ? const Color(0xFF121212) : Colors.white;
     final cardColor = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final subBoxColor = _isDark
-        ? const Color(0xFF2A2A2A)
-        : Colors.grey.shade100;
     final textColor = _isDark ? Colors.white : Colors.black87;
     final borderColor = _isDark ? Colors.grey.shade800 : Colors.grey.shade200;
     final shadowColor = _isDark
@@ -1405,221 +1692,161 @@ class _ProfilePageState extends State<ProfilePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Header Atas
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _tr(
-                      'Akun Bandung Foodies',
-                      'Bandung Foodies Account',
-                      'Akun Bandung Foodies',
-                    ),
-                    style: const TextStyle(color: Colors.grey, fontSize: 12),
+              // 1. Kartu Profil (atau Kartu Tamu / Guest jika belum login)
+              if (!user.isLoggedIn)
+                _buildGuestCard(
+                  cardColor: cardColor,
+                  borderColor: borderColor,
+                  shadowColor: shadowColor,
+                  textColor: textColor,
+                )
+              else
+                Container(
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderColor),
+                    boxShadow: [
+                      BoxShadow(
+                        color: shadowColor,
+                        blurRadius: 6,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _tr('Profil Pengguna', 'User Profile', 'Profil Pamaké'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                      color: textColor,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // 2. Kartu Utama Foto & Identitas Singkat Pengguna (Tanpa Ikon Kamera, Hanya Border Kuning/Oranye)
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor),
-                  boxShadow: [
-                    BoxShadow(
-                      color: shadowColor,
-                      blurRadius: 6,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.amber.shade600,
-                              width: 2.5,
-                            ),
-                          ),
-                          child: ClipOval(
-                            child: user.avatarUrl.isEmpty
-                                ? Container(
-                                    width: 72,
-                                    height: 72,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: _bukaEditProfil,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.amber.shade600,
+                                  width: 2,
+                                ),
+                              ),
+                              child: ClipOval(
+                                child: AppImage(
+                                  path: user.avatarUrl,
+                                  width: 54,
+                                  height: 54,
+                                  fit: BoxFit.cover,
+                                  fallback: Container(
+                                    width: 54,
+                                    height: 54,
                                     color: Colors.orange.shade50,
                                     child: const Icon(
                                       Icons.person,
-                                      size: 38,
+                                      size: 30,
                                       color: Colors.orange,
                                     ),
-                                  )
-                                : Image.asset(
-                                    user.avatarUrl,
-                                    width: 72,
-                                    height: 72,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) {
-                                      return Container(
-                                        width: 72,
-                                        height: 72,
-                                        color: Colors.orange.shade50,
-                                        child: const Icon(
-                                          Icons.person,
-                                          size: 38,
-                                          color: Colors.orange,
-                                        ),
-                                      );
-                                    },
                                   ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                user.fullName,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 17,
-                                  color: textColor,
                                 ),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                user.email,
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Flexible(
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _isDark
-                                            ? Colors.orange.withValues(
-                                                alpha: 0.15,
-                                              )
-                                            : Colors.orange.shade50,
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.location_on,
-                                            color: Colors.orange,
-                                            size: 13,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              '${user.location}, Bandung',
-                                              style: const TextStyle(
-                                                color: Colors.orange,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                  Text(
+                                    user.fullName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15.5,
+                                      color: textColor,
                                     ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    user.email,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.grey,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.location_on,
+                                        color: Colors.orange,
+                                        size: 12,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Expanded(
+                                        child: Text(
+                                          '${user.location}, Bandung',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.grey,
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: subBoxColor,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        user.bio,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: textColor,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.orange,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: _bukaEditProfil,
-                        icon: const Icon(
-                          Icons.edit,
-                          color: Colors.white,
-                          size: 18,
-                        ),
-                        label: Text(
-                          _tr('Edit Profil', 'Edit Profile', 'Édit Profil'),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: _isDark
+                                    ? Colors.orange.withValues(alpha: 0.16)
+                                    : Colors.orange.shade50,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.edit_outlined,
+                                color: Colors.orange,
+                                size: 18,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
               const SizedBox(height: 18),
 
               // 3. Statistik Kuliner Pengguna
               Row(
                 children: [
                   Expanded(
-                    child: _buildStatCard(
-                      icon: Icons.favorite,
-                      iconColor: Colors.red,
-                      bgColor: Colors.red.shade50,
-                      value: '6',
-                      label: _tr('Favorit', 'Favorites', 'Karesep'),
-                      onTap: () {
-                        MainScaffold.showFavorites(context);
-                      },
+                    child: ValueListenableBuilder<List<FavoriteRecord>>(
+                      valueListenable:
+                          AppStorageService.instance.favoritesNotifier,
+                      builder: (context, _, _) => _buildStatCard(
+                        icon: Icons.favorite,
+                        iconColor: Colors.red,
+                        bgColor: Colors.red.shade50,
+                        value:
+                            '${AppStorageService.instance.currentUserFavoriteCount}',
+                        label: _tr('Favorit', 'Favorites', 'Karesep'),
+                        onTap: () {
+                          MainScaffold.showFavorites(context);
+                        },
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1664,56 +1891,13 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 22),
 
-              Card(
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.people_outline),
-                      title: const Text('Teman kuliner'),
-                      subtitle: const Text(
-                        'Daftar teman dan rekomendasi teman',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => const FriendsPage(),
-                        ),
-                      ),
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.add_location_alt_outlined),
-                      title: const Text('Ajukan tempat makan'),
-                      subtitle: const Text(
-                        'Rekomendasikan tempat untuk ditinjau admin',
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => const PlaceFormPage(),
-                        ),
-                      ),
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.admin_panel_settings_outlined),
-                      title: const Text('Kelola tempat makan'),
-                      subtitle: const Text('Katalog dan persetujuan pengajuan'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => const AdminPage(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              // 4. Keamanan Akun (Account Security)
+              // 3. Komunitas & Kontribusi (Admin hanya muncul jika role == admin)
               Text(
-                _tr('Keamanan Akun', 'Account Security', 'Kaamanan Akun'),
+                _tr(
+                  'Komunitas & Kontribusi',
+                  'Community & Contributions',
+                  'Komunitas & Kontribusi',
+                ),
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -1737,41 +1921,192 @@ class _ProfilePageState extends State<ProfilePage> {
                 child: Column(
                   children: [
                     _buildMenuTile(
-                      icon: Icons.email_outlined,
-                      title: _tr('Ubah Email', 'Change Email', 'Ganti Email'),
-                      subtitle: user.email,
-                      onTap: _bukaDialogUbahEmail,
-                    ),
-                    Divider(height: 1, color: borderColor),
-                    _buildMenuTile(
-                      icon: Icons.phone_android_outlined,
+                      icon: Icons.people_outline,
                       title: _tr(
-                        'Ubah Nomor Telepon',
-                        'Change Phone Number',
-                        'Ganti Nomor Telepon',
-                      ),
-                      subtitle: user.phone,
-                      onTap: _bukaDialogUbahTelepon,
-                    ),
-                    Divider(height: 1, color: borderColor),
-                    _buildMenuTile(
-                      icon: Icons.lock_outline,
-                      title: _tr(
-                        'Ganti Password',
-                        'Change Password',
-                        'Ganti Password',
+                        'Teman Kuliner',
+                        'Culinary Friends',
+                        'Réncang Kuliner',
                       ),
                       subtitle: _tr(
-                        'Perbarui password keamanan akun kamu',
-                        'Update your account security password',
-                        'Anyarkeun password kaamanan akun anjeun',
+                        'Cari teman dan lihat rekomendasi tempat makan',
+                        'Find friends and see spot recommendations',
+                        'Milari réncang sareng rékoméndasi kuliner',
                       ),
-                      onTap: _bukaDialogGantiPassword,
+                      onTap: () => _requireLogin(
+                        _tr(
+                          'Teman Kuliner',
+                          'Culinary Friends',
+                          'Réncang Kuliner',
+                        ),
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const FriendsPage(),
+                          ),
+                        ),
+                      ),
                     ),
+                    Divider(height: 1, color: borderColor),
+                    _buildMenuTile(
+                      icon: Icons.add_location_alt_outlined,
+                      title: _tr(
+                        'Ajukan Tempat Makan',
+                        'Submit a Dining Spot',
+                        'Ajukeun Tempat Tuang',
+                      ),
+                      subtitle: _tr(
+                        'Rekomendasikan tempat untuk ditinjau admin',
+                        'Recommend a place for admin review',
+                        'Rékoméndasikeun tempat pikeun ditinjau admin',
+                      ),
+                      onTap: () => _requireLogin(
+                        _tr(
+                          'Ajukan Tempat Makan',
+                          'Submit a Dining Spot',
+                          'Ajukeun Tempat Tuang',
+                        ),
+                        () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PlaceFormPage(),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Divider(height: 1, color: borderColor),
+                    ValueListenableBuilder<List<PlaceSubmission>>(
+                      valueListenable:
+                          AppStorageService.instance.submissionsNotifier,
+                      builder: (context, submissions, _) {
+                        return _buildMenuTile(
+                          icon: Icons.history_rounded,
+                          title: _tr(
+                            'Riwayat Pengajuan',
+                            'Submission History',
+                            'Riwayat Pangajuan',
+                          ),
+                          subtitle: _tr(
+                            'Lihat status semua pengajuan tempat makanmu',
+                            'View status of all your place submissions',
+                            'Tingali status sadaya pangajuan anjeun',
+                          ),
+                          trailingBadge: '${submissions.length}',
+                          onTap: () => _requireLogin(
+                            _tr(
+                              'Riwayat Pengajuan',
+                              'Submission History',
+                              'Riwayat Pangajuan',
+                            ),
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => const SubmissionHistoryPage(),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    if (user.isAdmin) ...[
+                      Divider(height: 1, color: borderColor),
+                      ValueListenableBuilder<List<PlaceSubmission>>(
+                        valueListenable:
+                            AppStorageService.instance.submissionsNotifier,
+                        builder: (context, submissions, _) {
+                          final pending = submissions
+                              .where((s) => s.status == 'pending')
+                              .length;
+                          return _buildMenuTile(
+                            icon: Icons.admin_panel_settings_outlined,
+                            title: _tr(
+                              'Kelola Tempat Makan',
+                              'Manage Places',
+                              'Kokolakeun Tempat',
+                            ),
+                            subtitle: _tr(
+                              'Katalog dan verifikasi pengajuan pengguna',
+                              'Catalog and verify user submissions',
+                              'Katalog sareng vérifikasi pangajuan pamaké',
+                            ),
+                            trailingBadge: pending > 0 ? '$pending' : null,
+                            badgeColor: Colors.red.shade600,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => const AdminPage(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
+              // 4. Keamanan Akun (hanya tampil saat sudah login)
+              if (user.isLoggedIn) ...[
+                Text(
+                  _tr('Keamanan Akun', 'Account Security', 'Kaamanan Akun'),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderColor),
+                    boxShadow: [
+                      BoxShadow(
+                        color: shadowColor,
+                        blurRadius: 6,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    children: [
+                      _buildMenuTile(
+                        icon: Icons.email_outlined,
+                        title: _tr('Ubah Email', 'Change Email', 'Ganti Email'),
+                        subtitle: user.email,
+                        onTap: _bukaDialogUbahEmail,
+                      ),
+                      Divider(height: 1, color: borderColor),
+                      _buildMenuTile(
+                        icon: Icons.phone_android_outlined,
+                        title: _tr(
+                          'Ubah Nomor Telepon',
+                          'Change Phone Number',
+                          'Ganti Nomor Telepon',
+                        ),
+                        subtitle: user.phone,
+                        onTap: _bukaDialogUbahTelepon,
+                      ),
+                      Divider(height: 1, color: borderColor),
+                      _buildMenuTile(
+                        icon: Icons.lock_outline,
+                        title: _tr(
+                          'Ganti Password',
+                          'Change Password',
+                          'Ganti Password',
+                        ),
+                        subtitle: _tr(
+                          'Perbarui password keamanan akun kamu',
+                          'Update your account security password',
+                          'Anyarkeun password kaamanan akun anjeun',
+                        ),
+                        onTap: _bukaDialogGantiPassword,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+              ],
 
               // 5. Preferensi (Language, Theme, Notifications, Location)
               Text(
@@ -1825,11 +2160,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         'Inpormasi tempat tuang énggal di Bandung',
                       ),
                       value: _notifPromo,
-                      onChanged: (val) {
-                        setState(() {
-                          _notifPromo = val;
-                        });
-                      },
+                      onChanged: _toggleNotifikasi,
                     ),
                     Divider(height: 1, color: borderColor),
                     _buildSwitchTile(
@@ -1845,11 +2176,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         'Rekomendasikeun kuliner pangcaketna di Bandung',
                       ),
                       value: _autoLocation,
-                      onChanged: (val) {
-                        setState(() {
-                          _autoLocation = val;
-                        });
-                      },
+                      onChanged: _toggleLokasiOtomatis,
                     ),
                   ],
                 ),
@@ -2105,56 +2432,61 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 24),
 
-              // 8. Tombol Logout
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red.shade700,
-                    backgroundColor: _isDark
-                        ? Colors.red.withValues(alpha: 0.12)
-                        : Colors.red.shade50,
-                    side: BorderSide(
-                      color: _isDark
-                          ? Colors.red.shade900
-                          : Colors.red.shade200,
+              // 8. Tombol Logout & Hapus Akun (hanya tampil saat sudah login)
+              if (user.isLoggedIn) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade700,
+                      backgroundColor: _isDark
+                          ? Colors.red.withValues(alpha: 0.12)
+                          : Colors.red.shade50,
+                      side: BorderSide(
+                        color: _isDark
+                            ? Colors.red.shade900
+                            : Colors.red.shade200,
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: _konfirmasiLogout,
-                  icon: const Icon(Icons.logout, size: 20),
-                  label: const Text(
-                    'Logout',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // 9. Teks kecil merah Delete Account di paling bawah (bukan button)
-              Center(
-                child: GestureDetector(
-                  onTap: _konfirmasiHapusAkun,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      _tr('Hapus Akun', 'Delete Account', 'Hapus Akun'),
+                    onPressed: _konfirmasiLogout,
+                    icon: const Icon(Icons.logout, size: 20),
+                    label: const Text(
+                      'Logout',
                       style: TextStyle(
-                        color: Colors.red.shade600,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
                       ),
                     ),
                   ),
                 ),
-              ),
+                const SizedBox(height: 14),
+
+                // 9. Teks kecil merah Delete Account di paling bawah (bukan button)
+                Center(
+                  child: GestureDetector(
+                    onTap: _konfirmasiHapusAkun,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        _tr('Hapus Akun', 'Delete Account', 'Hapus Akun'),
+                        style: TextStyle(
+                          color: Colors.red.shade600,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 95),
             ],
           ),
@@ -2226,11 +2558,109 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  Widget _buildGuestCard({
+    required Color cardColor,
+    required Color borderColor,
+    required Color shadowColor,
+    required Color textColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+        boxShadow: [
+          BoxShadow(
+            color: shadowColor,
+            blurRadius: 6,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _isDark
+                  ? Colors.orange.withValues(alpha: 0.16)
+                  : Colors.orange.shade50,
+              border: Border.all(color: Colors.amber.shade600, width: 2),
+            ),
+            child: const Icon(
+              Icons.person_outline_rounded,
+              size: 26,
+              color: Colors.orange,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _tr('Masuk ke Akun', 'Sign In'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _tr(
+                    'Simpan profil & ajukan tempat makan',
+                    'Save profile & submit spots',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.grey, fontSize: 11.5),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              minimumSize: Size.zero,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () {
+              Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+              );
+            },
+            child: Text(
+              _tr('Masuk', 'Sign In'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMenuTile({
     required IconData icon,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    String? trailingBadge,
+    Color? badgeColor,
   }) {
     final textColor = _isDark ? Colors.white : Colors.black87;
     return Material(
@@ -2261,7 +2691,30 @@ class _ProfilePageState extends State<ProfilePage> {
           subtitle,
           style: const TextStyle(color: Colors.grey, fontSize: 11),
         ),
-        trailing: const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (trailingBadge != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor ?? Colors.orange,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  trailingBadge,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            const Icon(Icons.chevron_right, color: Colors.grey, size: 20),
+          ],
+        ),
       ),
     );
   }

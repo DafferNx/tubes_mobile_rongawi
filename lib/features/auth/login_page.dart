@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/app_image.dart';
+import '../../core/widgets/top_toast.dart';
 import '../../navigation/main_scaffold.dart';
+import '../../services/app_storage_service.dart';
 import '../profile/edit_profile_page.dart';
 import 'register_page.dart';
 
@@ -32,34 +35,33 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _prosesLogin() {
+  Future<void> _prosesLogin() async {
     if (_formKey.currentState!.validate()) {
       final emailInput = _emailController.text.trim();
-      UserProfileData.currentUser.email = emailInput;
+      final (ok, message) = await AppStorageService.instance.login(
+        emailInput,
+        _passwordController.text,
+      );
+      if (!mounted) return;
+      if (!ok) {
+        showTopToast(
+          context,
+          message,
+          backgroundColor: Colors.red.shade600,
+          icon: Icons.error_outline,
+        );
+        return;
+      }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _tr(
-                    'Berhasil masuk sebagai $emailInput',
-                    'Successfully signed in as $emailInput',
-                    'Hasil lebet salaku $emailInput',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: Colors.green.shade600,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+      showTopToast(
+        context,
+        _tr(
+          'Berhasil masuk sebagai $emailInput',
+          'Successfully signed in as $emailInput',
+          'Hasil lebet salaku $emailInput',
         ),
+        backgroundColor: Colors.green.shade600,
+        icon: Icons.check_circle,
       );
 
       _selesaiLogin();
@@ -185,33 +187,15 @@ class _LoginPageState extends State<LoginPage> {
                 if (resetFormKey.currentState!.validate()) {
                   final targetEmail = resetEmailController.text.trim();
                   Navigator.pop(dialogContext);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Row(
-                        children: [
-                          const Icon(
-                            Icons.mark_email_read_outlined,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              _tr(
-                                'Tautan reset password telah dikirim ke $targetEmail',
-                                'Password reset link has been sent to $targetEmail',
-                                'Tautan reset password parantos dikirim ka $targetEmail',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      backgroundColor: Colors.green.shade600,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                  showTopToast(
+                    context,
+                    _tr(
+                      'Tautan reset password telah dikirim ke $targetEmail',
+                      'Password reset link has been sent to $targetEmail',
+                      'Tautan reset password parantos dikirim ka $targetEmail',
                     ),
+                    backgroundColor: Colors.green.shade600,
+                    icon: Icons.mark_email_read_outlined,
                   );
                 }
               },
@@ -235,11 +219,19 @@ class _LoginPageState extends State<LoginPage> {
         'name': 'Raka Pratama',
         'email': 'raka.foodies@gmail.com',
         'avatar': 'assets/images/image_13.jpg',
+        'role': 'user',
       },
       {
         'name': 'Nadia Putri',
         'email': 'nadia.kulinerbdg@gmail.com',
         'avatar': 'assets/images/image_14.jpg',
+        'role': 'user',
+      },
+      {
+        'name': 'Admin Bandung Foodies',
+        'email': 'admin@bandungfoodies.id',
+        'avatar': 'assets/images/image_14.jpg',
+        'role': 'admin',
       },
     ];
 
@@ -313,44 +305,30 @@ class _LoginPageState extends State<LoginPage> {
                 ),
                 const SizedBox(height: 16),
                 ...akunGoogle.map((akun) {
+                  final isAdminAcc = akun['role'] == 'admin';
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () {
+                      onTap: () async {
                         Navigator.pop(sheetContext);
-                        final user = UserProfileData.currentUser;
-                        user.fullName = akun['name']!;
-                        user.email = akun['email']!;
-                        user.avatarUrl = akun['avatar']!;
+                        await AppStorageService.instance.loginWithGoogle(
+                          name: akun['name']!,
+                          email: akun['email']!,
+                          avatar: akun['avatar']!,
+                          role: akun['role']!,
+                        );
+                        if (!mounted) return;
 
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Row(
-                              children: [
-                                const Icon(
-                                  Icons.check_circle,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    _tr(
-                                      'Berhasil masuk dengan Google (${akun['email']})',
-                                      'Signed in with Google (${akun['email']})',
-                                      'Hasil lebet nganggo Google (${akun['email']})',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            backgroundColor: Colors.green.shade600,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                        showTopToast(
+                          context,
+                          _tr(
+                            'Berhasil masuk dengan Google (${akun['email']})',
+                            'Signed in with Google (${akun['email']})',
+                            'Hasil lebet nganggo Google (${akun['email']})',
                           ),
+                          backgroundColor: Colors.green.shade600,
+                          icon: Icons.check_circle,
                         );
 
                         _selesaiLogin();
@@ -365,21 +343,13 @@ class _LoginPageState extends State<LoginPage> {
                         child: Row(
                           children: [
                             ClipOval(
-                              child: Image.asset(
-                                akun['avatar']!,
+                              child: AppImage(
+                                path: akun['avatar']!,
                                 width: 42,
                                 height: 42,
                                 fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) {
-                                  return CircleAvatar(
-                                    radius: 21,
-                                    backgroundColor: Colors.orange.shade50,
-                                    child: const Icon(
-                                      Icons.person,
-                                      color: Colors.orange,
-                                    ),
-                                  );
-                                },
+                                fallbackIcon: Icons.person,
+                                fallbackIconSize: 22,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -387,13 +357,43 @@ class _LoginPageState extends State<LoginPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    akun['name']!,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                      color: textColor,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          akun['name']!,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14,
+                                            color: textColor,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (isAdminAcc) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.red.shade600,
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Admin',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
@@ -433,7 +433,7 @@ class _LoginPageState extends State<LoginPage> {
     final borderColor = _isDark ? Colors.grey.shade700 : Colors.grey.shade300;
 
     return PopScope(
-      canPop: false,
+      canPop: Navigator.canPop(context),
       child: Scaffold(
         backgroundColor: bgColor,
         body: SafeArea(
@@ -812,6 +812,28 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 16),
+                    Center(
+                      child: TextButton(
+                        onPressed: () async {
+                          await AppStorageService.instance.logout();
+                          if (!mounted) return;
+                          _selesaiLogin();
+                        },
+                        child: Text(
+                          _tr(
+                            'Jelajahi sebagai Tamu (Guest)',
+                            'Continue as Guest',
+                            'Jelajahan salaku Tamu (Guest)',
+                          ),
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),

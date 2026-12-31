@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'menu_detail_page.dart';
+import '../../core/widgets/app_image.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../core/widgets/route_choices.dart';
 import '../../navigation/main_scaffold.dart';
@@ -90,8 +91,8 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
               child: PageView.builder(
                 itemCount: galleryImages.length,
                 itemBuilder: (context, index) {
-                  return Image.asset(
-                    galleryImages[index],
+                  return AppImage(
+                    path: galleryImages[index],
                     width: double.infinity,
                     fit: BoxFit.cover,
                   );
@@ -117,7 +118,11 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                       ),
                       Row(
                         children: [
-                          const Icon(Icons.star, color: Colors.amber, size: 20),
+                          const Icon(
+                            Icons.star_rounded,
+                            color: Colors.amber,
+                            size: 21,
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             '${place.rating}',

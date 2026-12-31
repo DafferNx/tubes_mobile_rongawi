@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/dummy_restaurants.dart';
 import '../../features/maps/directions.dart';
+import 'top_toast.dart';
 
 class RouteChoices extends StatelessWidget {
   final Restaurant restaurant;
@@ -34,12 +35,11 @@ class RouteChoices extends StatelessWidget {
       }
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Google Maps tidak dapat dibuka. Periksa aplikasi atau browser.',
-          ),
-        ),
+      showTopToast(
+        context,
+        'Google Maps tidak dapat dibuka. Periksa aplikasi atau browser.',
+        backgroundColor: Colors.red.shade600,
+        icon: Icons.error_outline,
       );
     }
   }

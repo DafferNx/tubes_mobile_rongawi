@@ -3,8 +3,13 @@ import 'package:flutter/material.dart';
 import 'core/theme/app_theme.dart';
 import 'features/profile/edit_profile_page.dart';
 import 'navigation/main_scaffold.dart';
+import 'services/app_storage_service.dart';
+import 'services/notification_service.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppStorageService.instance.init();
+  await NotificationService.instance.init();
   runApp(const MyApp());
 }
 

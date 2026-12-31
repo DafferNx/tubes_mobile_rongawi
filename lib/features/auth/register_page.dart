@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../data/dummy_restaurants.dart';
+import '../../core/widgets/top_toast.dart';
+import '../../navigation/main_scaffold.dart';
+import '../../services/app_storage_service.dart';
 import '../profile/edit_profile_page.dart';
 
 /// Halaman Register Pengguna Baru (Bagian Orang 5)
@@ -45,7 +48,7 @@ class _RegisterPageState extends State<RegisterPage> {
     super.dispose();
   }
 
-  void _prosesRegister() {
+  Future<void> _prosesRegister() async {
     final formValid = _formKey.currentState!.validate();
     if (!_agreeTerms) {
       setState(() {
@@ -54,38 +57,40 @@ class _RegisterPageState extends State<RegisterPage> {
     }
 
     if (formValid && _agreeTerms) {
-      final user = UserProfileData.currentUser;
-      user.fullName = _nameController.text.trim();
-      user.email = _emailController.text.trim();
-      user.phone = _phoneController.text.trim();
-      user.location = _selectedLocation;
+      final fullName = _nameController.text.trim();
+      final (ok, message) = await AppStorageService.instance.register(
+        fullName: fullName,
+        email: _emailController.text.trim(),
+        phone: _phoneController.text.trim(),
+        location: _selectedLocation,
+        password: _passwordController.text,
+      );
+      if (!mounted) return;
+      if (!ok) {
+        showTopToast(
+          context,
+          message,
+          backgroundColor: Colors.red.shade600,
+          icon: Icons.error_outline,
+        );
+        return;
+      }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _tr(
-                    'Pendaftaran berhasil! Selamat datang, ${user.fullName}.',
-                    'Registration successful! Welcome, ${user.fullName}.',
-                    'Pendaptaran hasil! Wilujeng sumping, ${user.fullName}.',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: Colors.green.shade600,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+      showTopToast(
+        context,
+        _tr(
+          'Pendaftaran berhasil! Selamat datang, $fullName.',
+          'Registration successful! Welcome, $fullName.',
+          'Pendaptaran hasil! Wilujeng sumping, $fullName.',
         ),
+        backgroundColor: Colors.green.shade600,
+        icon: Icons.check_circle,
       );
 
-      Navigator.pop(context, true);
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (context) => const MainScaffold()),
+        (route) => false,
+      );
     }
   }
 

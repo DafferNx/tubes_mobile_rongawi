@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../core/widgets/app_image.dart';
 import '../../core/widgets/category_chip.dart';
+import '../../core/widgets/top_toast.dart';
 import '../../data/dummy_restaurants.dart';
+import '../../services/app_storage_service.dart';
 
 /// Model data pengguna untuk berbagi state antar halaman (Bagian Orang 5)
 class UserProfileData {
@@ -16,19 +20,49 @@ class UserProfileData {
   String? uploadedFileName;
   String? _language;
   String? _theme;
+  bool? _isLoggedIn;
+  String? _role;
+  bool? _notificationsEnabled;
+  bool? _autoLocation;
 
   String get password => _password ?? 'bandung123';
   set password(String value) => _password = value;
 
-  String get language => _language ?? 'Indonesia';
+  String get language => _language == 'English' ? 'English' : 'Indonesia';
   set language(String value) {
-    _language = value;
+    _language = value == 'English' ? 'English' : 'Indonesia';
     notifySettingsChanged();
   }
 
   String get theme => _theme ?? 'Light';
   set theme(String value) {
     _theme = value;
+    notifySettingsChanged();
+  }
+
+  bool get isLoggedIn => _isLoggedIn ?? false;
+  set isLoggedIn(bool value) {
+    _isLoggedIn = value;
+    notifySettingsChanged();
+  }
+
+  String get role => _role ?? 'guest';
+  set role(String value) {
+    _role = value;
+    notifySettingsChanged();
+  }
+
+  bool get isAdmin => isLoggedIn && role == 'admin';
+
+  bool get notificationsEnabled => _notificationsEnabled ?? true;
+  set notificationsEnabled(bool value) {
+    _notificationsEnabled = value;
+    notifySettingsChanged();
+  }
+
+  bool get autoLocation => _autoLocation ?? false;
+  set autoLocation(bool value) {
+    _autoLocation = value;
     notifySettingsChanged();
   }
 
@@ -48,7 +82,6 @@ class UserProfileData {
   static String tr(String id, String en, [String? su]) {
     final lang = currentUser.language;
     if (lang == 'English') return en;
-    if (lang == 'Sunda') return su ?? id;
     return id;
   }
 
@@ -64,20 +97,28 @@ class UserProfileData {
     this.uploadedFileName,
     this._language = 'Indonesia',
     this._theme = 'Light',
+    this._isLoggedIn = false,
+    this._role = 'guest',
+    this._notificationsEnabled = true,
+    this._autoLocation = false,
   });
 
-  /// State global sederhana agar perubahan profil/keamanan tersimpan selama aplikasi berjalan
+  /// State global sederhana; default mulai dalam mode Guest sesuai saran asdos
   static UserProfileData currentUser = UserProfileData(
-    fullName: 'Raka Pratama',
-    email: 'raka.foodies@bandung.id',
-    phone: '081234567890',
-    password: 'bandung123',
+    fullName: 'Tamu Bandung Foodies',
+    email: '',
+    phone: '',
+    password: '',
     location: 'Dago',
-    bio: 'Pecinta kuliner pedas dan kopi susu gula aren di sudut kota Bandung.',
+    bio: 'Jelajahi rekomendasi kuliner terbaik di Bandung. Masuk untuk mengajukan tempat dan terhubung dengan teman kuliner.',
     favoriteCategory: 'Seblak',
-    avatarUrl: 'assets/images/image_13.jpg',
+    avatarUrl: '',
     language: 'Indonesia',
     theme: 'Light',
+    isLoggedIn: false,
+    role: 'guest',
+    notificationsEnabled: true,
+    autoLocation: false,
   );
 }
 
@@ -133,10 +174,17 @@ class _EditProfilePageState extends State<EditProfilePage> {
   }
 
   void _bukaMenuUploadFoto() {
+    final isDark = UserProfileData.currentUser.isDark;
+    final sheetBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    final iconBg = isDark
+        ? Colors.orange.withValues(alpha: 0.16)
+        : Colors.orange.shade50;
+
     showModalBottomSheet(
       useRootNavigator: true,
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: sheetBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -153,20 +201,32 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     width: 36,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
+                      color: Colors.grey.shade400,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Upload Foto Profil',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                Text(
+                  UserProfileData.tr(
+                    'Upload Foto Profil',
+                    'Upload Profile Photo',
+                    'Unggah Poto Profil',
+                  ),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: textColor,
+                  ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Pilih sumber foto profil yang ingin kamu gunakan',
-                  style: TextStyle(color: Colors.grey, fontSize: 12),
+                Text(
+                  UserProfileData.tr(
+                    'Pilih sumber foto profil yang ingin kamu gunakan',
+                    'Choose the source for your profile photo',
+                    'Pilih sumber poto profil anu badé dianggo',
+                  ),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                 ),
                 const SizedBox(height: 16),
                 ListTile(
@@ -175,7 +235,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: Colors.orange.shade50,
+                      color: iconBg,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
@@ -183,13 +243,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
                       color: Colors.orange,
                     ),
                   ),
-                  title: const Text(
-                    'Pilih dari Galeri Perangkat',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  title: Text(
+                    UserProfileData.tr(
+                      'Pilih dari Galeri Perangkat',
+                      'Choose from Gallery',
+                      'Pilih ti Galéri',
+                    ),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: textColor,
+                    ),
                   ),
-                  subtitle: const Text(
-                    'Upload file gambar (JPG / PNG) dari HP kamu',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  subtitle: Text(
+                    UserProfileData.tr(
+                      'Upload file gambar (JPG / PNG) dari HP kamu',
+                      'Upload image file (JPG / PNG) from your device',
+                      'Unggah file gambar (JPG / PNG) ti HP anjeun',
+                    ),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                   onTap: () {
                     Navigator.pop(sheetContext);
@@ -203,7 +275,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     width: 42,
                     height: 42,
                     decoration: BoxDecoration(
-                      color: Colors.orange.shade50,
+                      color: iconBg,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
@@ -211,42 +283,29 @@ class _EditProfilePageState extends State<EditProfilePage> {
                       color: Colors.orange,
                     ),
                   ),
-                  title: const Text(
-                    'Ambil Foto dengan Kamera',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  title: Text(
+                    UserProfileData.tr(
+                      'Ambil Foto dengan Kamera',
+                      'Take Photo with Camera',
+                      'Poto nganggo Kaméra',
+                    ),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: textColor,
+                    ),
                   ),
-                  subtitle: const Text(
-                    'Gunakan kamera untuk mengambil foto baru',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  subtitle: Text(
+                    UserProfileData.tr(
+                      'Gunakan kamera untuk mengambil foto baru',
+                      'Use the camera to capture a new photo',
+                      'Anggo kaméra pikeun nyandak poto énggal',
+                    ),
+                    style: const TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _pilihFileDariPerangkat(dariKamera: true);
-                  },
-                ),
-                const Divider(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: Colors.orange.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.link, color: Colors.orange),
-                  ),
-                  title: const Text(
-                    'Pilih Avatar',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'Pilih foto profil yang tersedia',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _tampilkanPilihanAvatar();
                   },
                 ),
                 if (_selectedAvatar.isNotEmpty) ...[
@@ -257,7 +316,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
                       width: 42,
                       height: 42,
                       decoration: BoxDecoration(
-                        color: Colors.red.shade50,
+                        color: isDark
+                            ? Colors.red.withValues(alpha: 0.16)
+                            : Colors.red.shade50,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Icon(
@@ -265,17 +326,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
                         color: Colors.red,
                       ),
                     ),
-                    title: const Text(
-                      'Hapus Foto Profil',
-                      style: TextStyle(
+                    title: Text(
+                      UserProfileData.tr(
+                        'Hapus Foto Profil',
+                        'Remove Profile Photo',
+                        'Hapus Poto Profil',
+                      ),
+                      style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
                         color: Colors.red,
                       ),
                     ),
-                    subtitle: const Text(
-                      'Gunakan ikon profil standar tanpa foto',
-                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    subtitle: Text(
+                      UserProfileData.tr(
+                        'Gunakan ikon profil standar tanpa foto',
+                        'Use default profile icon without photo',
+                        'Anggo ikon profil standar tanpa poto',
+                      ),
+                      style: const TextStyle(color: Colors.grey, fontSize: 12),
                     ),
                     onTap: () {
                       Navigator.pop(sheetContext);
@@ -294,69 +363,46 @@ class _EditProfilePageState extends State<EditProfilePage> {
     );
   }
 
-  void _pilihFileDariPerangkat({required bool dariKamera}) {
-    final timestamp = DateTime.now().millisecondsSinceEpoch % 10000;
-    setState(() {
-      _selectedAvatar = dariKamera
-          ? 'assets/images/image_13.jpg'
-          : 'assets/images/image_14.jpg';
-      _uploadedFileName = dariKamera
-          ? 'CAM_$timestamp.jpg'
-          : 'IMG_Gallery_$timestamp.jpg';
-    });
+  Future<void> _pilihFileDariPerangkat({required bool dariKamera}) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: dariKamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 80,
+      );
+      if (picked == null || !mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Foto $_uploadedFileName berhasil dipilih'),
-        backgroundColor: Colors.orange.shade800,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
-  }
+      setState(() {
+        _selectedAvatar = picked.path;
+        _uploadedFileName = picked.name;
+      });
 
-  void _tampilkanPilihanAvatar() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Pilih avatar'),
-        content: Wrap(
-          spacing: 16,
-          children: [
-            for (final asset in [
-              'assets/images/image_13.jpg',
-              'assets/images/image_14.jpg',
-            ])
-              InkWell(
-                onTap: () {
-                  setState(() {
-                    _selectedAvatar = asset;
-                    _uploadedFileName = null;
-                  });
-                  Navigator.pop(dialogContext);
-                },
-                child: ClipOval(
-                  child: Image.asset(
-                    asset,
-                    width: 80,
-                    height: 80,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-          ],
+      showTopToast(
+        context,
+        UserProfileData.tr(
+          'Foto ${picked.name} berhasil dipilih',
+          'Photo ${picked.name} selected',
+          'Poto ${picked.name} hasil dipilih',
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Batal'),
-          ),
-        ],
-      ),
-    );
+        backgroundColor: Colors.orange.shade800,
+        icon: Icons.photo_outlined,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showTopToast(
+        context,
+        UserProfileData.tr(
+          'Tidak dapat membuka kamera atau galeri pada perangkat ini.',
+          'Unable to open camera or gallery on this device.',
+          'Teu tiasa muka kaméra atanapi galéri dina alat ieu.',
+        ),
+        backgroundColor: Colors.red.shade600,
+        icon: Icons.error_outline,
+      );
+    }
   }
 
-  void _simpanProfil() {
+  Future<void> _simpanProfil() async {
     if (_formKey.currentState!.validate()) {
       final user = UserProfileData.currentUser;
       user.fullName = _nameController.text.trim();
@@ -365,22 +411,18 @@ class _EditProfilePageState extends State<EditProfilePage> {
       user.favoriteCategory = _selectedCategory;
       user.avatarUrl = _selectedAvatar;
       user.uploadedFileName = _uploadedFileName;
+      await AppStorageService.instance.persistCurrentUser();
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Row(
-            children: [
-              Icon(Icons.check_circle, color: Colors.white, size: 20),
-              SizedBox(width: 10),
-              Expanded(child: Text('Profil berhasil diperbarui!')),
-            ],
-          ),
-          backgroundColor: Colors.green.shade600,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+      if (!mounted) return;
+      showTopToast(
+        context,
+        UserProfileData.tr(
+          'Profil berhasil diperbarui!',
+          'Profile updated successfully!',
+          'Profil hasil dianyarkeun!',
         ),
+        backgroundColor: Colors.green.shade600,
+        icon: Icons.check_circle,
       );
 
       Navigator.pop(context, true);
@@ -395,7 +437,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
 
     String tr(String id, String en, [String? su]) {
       if (lang == 'English') return en;
-      if (lang == 'Sunda') return su ?? id;
       return id;
     }
 
@@ -455,36 +496,22 @@ class _EditProfilePageState extends State<EditProfilePage> {
                                 ),
                               ),
                               child: ClipOval(
-                                child: _selectedAvatar.isEmpty
-                                    ? Container(
-                                        width: 96,
-                                        height: 96,
-                                        color: Colors.orange.shade50,
-                                        child: const Icon(
-                                          Icons.person,
-                                          size: 48,
-                                          color: Colors.orange,
-                                        ),
-                                      )
-                                    : Image.asset(
-                                        _selectedAvatar,
-                                        width: 96,
-                                        height: 96,
-                                        fit: BoxFit.cover,
-                                        errorBuilder:
-                                            (context, error, stackTrace) {
-                                              return Container(
-                                                width: 96,
-                                                height: 96,
-                                                color: Colors.orange.shade50,
-                                                child: const Icon(
-                                                  Icons.person,
-                                                  size: 48,
-                                                  color: Colors.orange,
-                                                ),
-                                              );
-                                            },
-                                      ),
+                                child: AppImage(
+                                  path: _selectedAvatar,
+                                  width: 100,
+                                  height: 100,
+                                  fit: BoxFit.cover,
+                                  fallback: Container(
+                                    width: 100,
+                                    height: 100,
+                                    color: Colors.orange.shade50,
+                                    child: const Icon(
+                                      Icons.person,
+                                      size: 48,
+                                      color: Colors.orange,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                             const Positioned(
