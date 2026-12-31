@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../core/widgets/category_chip.dart';
-import '../../core/widgets/food_card.dart';
 import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
+import '../restaurant/restaurant_detail_page.dart';
 import 'filter_bottom_sheet.dart';
 
 class SearchPage extends StatefulWidget {
@@ -386,18 +386,18 @@ class SearchPageState extends State<SearchPage> {
                   ),
                 )
               else
-                GridView.builder(
+                ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    childAspectRatio: 0.72,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                  ),
                   itemCount: hasilPencarian.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
-                    return FoodCard(restaurant: hasilPencarian[index]);
+                    return _buildSearchResultCard(
+                      item: hasilPencarian[index],
+                      isDark: isDark,
+                      textColor: textColor,
+                      borderColor: borderColor,
+                    );
                   },
                 ),
             ],
@@ -406,6 +406,146 @@ class SearchPageState extends State<SearchPage> {
       ),
         );
       },
+    );
+  }
+
+  Widget _buildSearchResultCard({
+    required Restaurant item,
+    required bool isDark,
+    required Color textColor,
+    required Color borderColor,
+  }) {
+    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
+
+    return GestureDetector(
+      onTap: () {
+        ClickTracker.recordRestaurantClick(item);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => RestaurantDetailPage(restaurant: item),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.asset(
+                item.imageUrl,
+                width: 88,
+                height: 88,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return Container(
+                    width: 88,
+                    height: 88,
+                    color: isDark
+                        ? Colors.orange.withValues(alpha: 0.15)
+                        : Colors.orange.shade50,
+                    child: const Icon(
+                      Icons.fastfood,
+                      color: Colors.orange,
+                      size: 32,
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                      color: textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(Icons.star, color: Colors.amber, size: 15),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${item.rating}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.category,
+                          style: const TextStyle(
+                            color: Colors.orange,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    item.priceRange,
+                    style: const TextStyle(
+                      color: Colors.orange,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.location_on,
+                        size: 13,
+                        color: Colors.grey,
+                      ),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          '${item.location} • ${item.distance}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.grey),
+          ],
+        ),
+      ),
     );
   }
 }

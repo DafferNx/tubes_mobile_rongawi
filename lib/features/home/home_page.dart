@@ -6,6 +6,7 @@ import '../../core/widgets/food_card.dart';
 import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
+import '../restaurant/restaurant_detail_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -93,7 +94,6 @@ class _HomePageState extends State<HomePage> {
     final isDark = UserProfileData.isDarkMode;
     final bgColor = isDark ? const Color(0xFF121212) : Colors.white;
     final textColor = isDark ? Colors.white : Colors.black87;
-    final searchBg = isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade100;
     final borderColor = isDark ? Colors.grey.shade800 : Colors.grey.shade300;
 
     return ValueListenableBuilder<int>(
@@ -222,7 +222,17 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () {
-                        MainScaffold.showSearch(context);
+                        if (trendingRestaurants.isNotEmpty) {
+                          final topSpot = trendingRestaurants.first;
+                          ClickTracker.recordRestaurantClick(topSpot);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  RestaurantDetailPage(restaurant: topSpot),
+                            ),
+                          );
+                        }
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -234,7 +244,7 @@ class _HomePageState extends State<HomePage> {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          UserProfileData.tr('Eksplor', 'Explore', 'Éksplor'),
+                          UserProfileData.tr('Lihat #1', 'View #1', 'Tingali #1'),
                           style: const TextStyle(
                             color: Colors.black87,
                             fontWeight: FontWeight.bold,
@@ -246,59 +256,16 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-
-              // 3. Search Bar dengan Tombol Filter di Kanan (Sesuai Referensi Desain)
-              GestureDetector(
-                onTap: () {
-                  MainScaffold.showSearch(context);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: searchBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: isDark ? Border.all(color: borderColor) : null,
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.search, color: Colors.grey, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          UserProfileData.tr(
-                            'Cari seblak, bakso, mie ayam, cafe...',
-                            'Search seblak, bakso, chicken noodles, cafe...',
-                            'Milari seblak, baso, mie ayam, cafe...',
-                          ),
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          MainScaffold.showSearch(context, openFilter: true);
-                        },
-                        child: Icon(Icons.tune, color: textColor, size: 20),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
               const SizedBox(height: 20),
 
-              // 4. Section Kategori dengan Kotak Pastel (Sesuai Referensi Desain)
-              _buildSectionHeader(
-                title: UserProfileData.tr('Kategori', 'Categories', 'Kategori'),
-                textColor: textColor,
-                onTapViewAll: () {
-                  MainScaffold.showSearch(context);
-                },
+              // 3. Section Kategori dengan Kotak Pastel (Urut otomatis berdasarkan klik)
+              Text(
+                UserProfileData.tr('Kategori', 'Categories', 'Kategori'),
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
               ),
               const SizedBox(height: 12),
               SingleChildScrollView(
@@ -362,12 +329,12 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 24),
 
-              // 5. Section Tempat Populer (Horizontal ListView - Sesuai "Best Selling Items")
+              // 4. Section Sedang Trending (Top 4 paling sering diklik)
               _buildSectionHeader(
                 title: UserProfileData.tr(
-                  'Tempat Populer',
-                  'Popular Spots',
-                  'Tempat Populér',
+                  'Sedang Trending 🔥',
+                  'Trending Now 🔥',
+                  'Nuju Trending 🔥',
                 ),
                 textColor: textColor,
                 onTapViewAll: () {
@@ -379,15 +346,14 @@ class _HomePageState extends State<HomePage> {
                 height: 230,
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
-                  itemCount: trendingRestaurants.length,
+                  itemCount: trendingRestaurants.length > 4
+                      ? 4
+                      : trendingRestaurants.length,
                   itemBuilder: (context, index) {
                     return Container(
                       width: 165,
                       margin: const EdgeInsets.only(right: 12),
-                      child: FoodCard(
-                        restaurant: trendingRestaurants[index],
-                        trendingRank: index + 1,
-                      ),
+                      child: FoodCard(restaurant: trendingRestaurants[index]),
                     );
                   },
                 ),
@@ -420,10 +386,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 itemCount: daftarKuliner.length,
                 itemBuilder: (context, index) {
-                  return FoodCard(
-                    restaurant: daftarKuliner[index],
-                    trendingRank: index + 1,
-                  );
+                  return FoodCard(restaurant: daftarKuliner[index]);
                 },
               ),
             ],
