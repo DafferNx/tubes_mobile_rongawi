@@ -22,6 +22,38 @@ class Restaurant {
     this.openHours = '10.00 - 22.00 WIB',
     this.description = 'Tempat makan rekomendasi di kawasan Bandung.',
   });
+
+  factory Restaurant.fromJson(Map<String, dynamic> json) {
+    return Restaurant(
+      name: json['name'] as String? ?? '',
+      category: json['category'] as String? ?? 'Semua',
+      priceRange: json['priceRange'] as String? ?? '-',
+      location: json['location'] as String? ?? 'Bandung',
+      distance: json['distance'] as String? ?? '-',
+      rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
+      imageUrl: json['imageUrl'] as String? ?? '',
+      address: json['address'] as String? ?? 'Bandung, Jawa Barat',
+      openHours: json['openHours'] as String? ?? '10.00 - 22.00 WIB',
+      description:
+          json['description'] as String? ??
+          'Tempat makan rekomendasi di kawasan Bandung.',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'name': name,
+      'category': category,
+      'priceRange': priceRange,
+      'location': location,
+      'distance': distance,
+      'rating': rating,
+      'imageUrl': imageUrl,
+      'address': address,
+      'openHours': openHours,
+      'description': description,
+    };
+  }
 }
 
 final List<String> kategoriKuliner = [

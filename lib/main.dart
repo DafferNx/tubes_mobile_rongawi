@@ -1,10 +1,23 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
 import 'core/theme/app_theme.dart';
+import 'data/click_tracker.dart';
 import 'features/profile/edit_profile_page.dart';
+import 'firebase_options.dart';
 import 'navigation/main_scaffold.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    // Mulai sinkronisasi real-time koleksi restaurants, trending, dan category_clicks
+    ClickTracker.initFirebaseSync();
+  } catch (e) {
+    debugPrint('Firebase gagal diinisialisasi (pakai data lokal): $e');
+  }
   runApp(const MyApp());
 }
 

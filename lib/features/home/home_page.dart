@@ -6,12 +6,9 @@ import '../../core/widgets/food_card.dart';
 import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
-<<<<<<< Updated upstream
-=======
 import '../restaurant/restaurant_detail_page.dart';
 import '../search/filter_page.dart';
 import '../search/search_page.dart';
->>>>>>> Stashed changes
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -24,10 +21,11 @@ class _HomePageState extends State<HomePage> {
   String selectedCategory = 'Semua';
 
   List<Restaurant> get filteredRestaurants {
+    final allRestaurants = ClickTracker.restaurants;
     if (selectedCategory == 'Semua') {
-      return dummyRestaurants;
+      return allRestaurants;
     }
-    return dummyRestaurants
+    return allRestaurants
         .where((item) => item.category == selectedCategory)
         .toList();
   }

@@ -46,7 +46,7 @@ class SearchPageState extends State<SearchPage> {
   List<Restaurant> getFilteredRestaurants() {
     final query = searchController.text.toLowerCase();
 
-    return dummyRestaurants.where((item) {
+    return ClickTracker.restaurants.where((item) {
       final cocokNama = item.name.toLowerCase().contains(query);
       final cocokKategori =
           selectedCategory == 'Semua' || item.category == selectedCategory;
