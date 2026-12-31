@@ -6,6 +6,7 @@ import '../../features/profile/edit_profile_page.dart';
 import '../../features/restaurant/restaurant_detail_page.dart';
 import '../../services/app_storage_service.dart';
 import 'app_image.dart';
+import 'star_rating_widget.dart';
 
 class FoodCard extends StatelessWidget {
   final Restaurant restaurant;
@@ -94,29 +95,61 @@ class FoodCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
 
-            // Rating & Kategori/Lokasi
-            Row(
-              children: [
-                const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
-                const SizedBox(width: 4),
-                Text(
-                  '${item.rating}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                    color: textColor,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    '(${item.location} • ${item.distance})',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.grey, fontSize: 11),
-                  ),
-                ),
-              ],
+            // Rating Interaktif & Kategori/Lokasi
+            ValueListenableBuilder<List<RatingRecord>>(
+              valueListenable: AppStorageService.instance.ratingsNotifier,
+              builder: (context, _, _) {
+                final storage = AppStorageService.instance;
+                final effectiveRating = storage.getEffectiveRating(
+                  item.name,
+                  item.rating,
+                );
+                return Row(
+                  children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => showRatingBottomSheet(
+                        context,
+                        targetKey: item.name,
+                        title: item.name,
+                        baseRating: item.rating,
+                        isRestaurant: true,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            color: Colors.amber,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            effectiveRating.toStringAsFixed(1),
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              color: textColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        '(${item.location} • ${item.distance})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 8),
 
