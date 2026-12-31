@@ -188,6 +188,20 @@ class SearchPageState extends State<SearchPage> {
                             color: isDark ? Colors.grey : Colors.black54,
                             size: 20,
                           ),
+                          suffixIcon: searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(
+                                    Icons.close,
+                                    size: 18,
+                                    color: Colors.grey,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      searchController.clear();
+                                    });
+                                  },
+                                )
+                              : null,
                           border: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(
                             vertical: 11,
@@ -291,13 +305,13 @@ class SearchPageState extends State<SearchPage> {
               ),
               const SizedBox(height: 24),
 
-              // 4. Header Hasil Pencarian / Kuliner Populer (Sesuai "Popular products")
+              // 4. Header Hasil Pencarian (Tombol Reset tampil hanya jika ada pencarian/filter aktif)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
                     child: Text(
-                      '${UserProfileData.tr('Kuliner Populer', 'Popular Culinary', 'Kuliner Populér')} (${hasilPencarian.length})',
+                      '${UserProfileData.tr('Hasil Pencarian', 'Search Results', 'Hasil Pilarian')} (${hasilPencarian.length})',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -305,32 +319,23 @@ class SearchPageState extends State<SearchPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: resetPencarian,
-                    child: Row(
-                      children: [
-                        Text(
-                          UserProfileData.tr(
-                            'Lihat Semua',
-                            'See All',
-                            'Tingali Sadaya',
-                          ),
-                          style: const TextStyle(
-                            color: Colors.orange,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(
-                          Icons.chevron_right,
+                  if (searchController.text.isNotEmpty ||
+                      selectedCategory != 'Semua' ||
+                      selectedLocation != 'Semua Lokasi' ||
+                      selectedRating > 0.0) ...[
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: resetPencarian,
+                      child: const Text(
+                        'Reset',
+                        style: TextStyle(
                           color: Colors.orange,
-                          size: 18,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),

@@ -17,6 +17,183 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   String selectedCategory = 'Semua';
+  bool _notificationsEnabled = true;
+
+  void _showLocationPicker(BuildContext context) {
+    final isDark =
+        Theme.of(context).brightness == Brightness.dark ||
+        UserProfileData.isDarkMode;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    final options = lokasiBandung.where((l) => l != 'Semua Lokasi').toList();
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  UserProfileData.tr(
+                    'Pilih Lokasi di Bandung',
+                    'Choose Location in Bandung',
+                    'Pilih Lokasi di Bandung',
+                  ),
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ...options.map((loc) {
+                  final isCurrent = UserProfileData.currentUser.location == loc;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.location_on,
+                      color: isCurrent ? Colors.orange : Colors.grey,
+                    ),
+                    title: Text(
+                      '$loc, Bandung',
+                      style: TextStyle(
+                        color: textColor,
+                        fontWeight: isCurrent
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
+                    ),
+                    trailing: isCurrent
+                        ? const Icon(Icons.check, color: Colors.orange)
+                        : null,
+                    onTap: () {
+                      UserProfileData.currentUser.location = loc;
+                      UserProfileData.notifySettingsChanged();
+                      Navigator.pop(ctx);
+                      setState(() {});
+                    },
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showNotificationsSheet(BuildContext context) {
+    final isDark =
+        Theme.of(context).brightness == Brightness.dark ||
+        UserProfileData.isDarkMode;
+    final textColor = isDark ? Colors.white : Colors.black87;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          UserProfileData.tr(
+                            'Notifikasi Kuliner',
+                            'Culinary Notifications',
+                            'Notifikasi Kuliner',
+                          ),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
+                        ),
+                        Switch(
+                          value: _notificationsEnabled,
+                          activeThumbColor: Colors.orange,
+                          onChanged: (val) {
+                            setSheetState(() => _notificationsEnabled = val);
+                            setState(() => _notificationsEnabled = val);
+                          },
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                    if (!_notificationsEnabled)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          UserProfileData.tr(
+                            'Notifikasi kuliner sedang dinonaktifkan.',
+                            'Culinary notifications are currently muted.',
+                            'Notifikasi kuliner nuju dipareuman.',
+                          ),
+                          style: const TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    else ...[
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const CircleAvatar(
+                          backgroundColor: Colors.orange,
+                          child: Icon(
+                            Icons.local_fire_department,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                        ),
+                        title: Text(
+                          UserProfileData.tr(
+                            'Kuliner Trending di ${UserProfileData.currentUser.location}',
+                            'Trending Culinary in ${UserProfileData.currentUser.location}',
+                            'Kuliner Trending di ${UserProfileData.currentUser.location}',
+                          ),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
+                        ),
+                        subtitle: Text(
+                          UserProfileData.tr(
+                            'Cek tempat makan paling banyak dikunjungi minggu ini!',
+                            'Check out the most visited spots this week!',
+                            'Tingali tempat tuang paling sering didatangan minggu ieu!',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 
   List<Restaurant> get filteredRestaurants {
     final allTrending = ClickTracker.getTrendingRestaurants();
@@ -112,59 +289,62 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Header Lokasi Bandung (Sesuai Referensi Desain)
+              // 1. Header Lokasi Bandung (Tersinkron dengan Profil)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          UserProfileData.tr(
-                            'Lokasi Kuliner',
-                            'Culinary Location',
-                            'Lokasi Kuliner',
-                          ),
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.location_on,
-                              color: Colors.orange,
-                              size: 18,
+                    child: GestureDetector(
+                      onTap: () => _showLocationPicker(context),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            UserProfileData.tr(
+                              'Lokasi Kuliner',
+                              'Culinary Location',
+                              'Lokasi Kuliner',
                             ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                UserProfileData.tr(
-                                  'Bandung, Jawa Barat',
-                                  'Bandung, West Java',
-                                  'Bandung, Jawa Kulon',
-                                ),
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                  color: textColor,
+                            style: const TextStyle(
+                              color: Colors.grey,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.location_on,
+                                color: Colors.orange,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  '${UserProfileData.currentUser.location}, Bandung',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    color: textColor,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(
-                              Icons.keyboard_arrow_down,
-                              size: 18,
-                              color: textColor,
-                            ),
-                          ],
-                        ),
-                      ],
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 18,
+                                color: textColor,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 12),
                   Container(
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
@@ -172,11 +352,13 @@ class _HomePageState extends State<HomePage> {
                     ),
                     child: IconButton(
                       icon: Icon(
-                        Icons.notifications_none,
+                        _notificationsEnabled
+                            ? Icons.notifications_none
+                            : Icons.notifications_off_outlined,
                         size: 20,
                         color: textColor,
                       ),
-                      onPressed: () {},
+                      onPressed: () => _showNotificationsSheet(context),
                     ),
                   ),
                 ],
@@ -329,12 +511,12 @@ class _HomePageState extends State<HomePage> {
               ),
               const SizedBox(height: 24),
 
-              // 4. Section Sedang Trending (Top 4 paling sering diklik)
+              // 4. Section Trending (Top 4 paling sering diklik)
               _buildSectionHeader(
                 title: UserProfileData.tr(
-                  'Sedang Trending 🔥',
-                  'Trending Now 🔥',
-                  'Nuju Trending 🔥',
+                  'Trending',
+                  'Trending',
+                  'Trending',
                 ),
                 textColor: textColor,
                 onTapViewAll: () {
