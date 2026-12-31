@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../data/dummy_restaurants.dart';
+import '../../core/widgets/app_image.dart';
 import '../../core/widgets/route_choices.dart';
+import '../../data/dummy_restaurants.dart';
 import '../../navigation/main_scaffold.dart';
 import '../community/demo_pages.dart';
 
@@ -19,14 +20,26 @@ class LocationDetailPage extends StatelessWidget {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
-            child: Image.asset(item.imageUrl, height: 180, fit: BoxFit.cover),
+            child: AppImage(
+              path: item.imageUrl,
+              height: 180,
+              width: double.infinity,
+              fit: BoxFit.cover,
+            ),
           ),
           const SizedBox(height: 20),
           Text(
             item.name,
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
-          Text('${item.category} • ★ ${item.rating}'),
+          Row(
+            children: [
+              Text('${item.category} • '),
+              const Icon(Icons.star_rounded, color: Colors.amber, size: 18),
+              const SizedBox(width: 2),
+              Text('${item.rating}'),
+            ],
+          ),
           const SizedBox(height: 16),
           Text(item.description),
           const SizedBox(height: 16),

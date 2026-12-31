@@ -236,17 +236,32 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
           Wrap(
             spacing: 8,
             children: ratingList.map((rating) {
-              final label = rating == 0.0
-                  ? UserProfileData.tr('Semua', 'All', 'Sadaya')
-                  : '⭐ $rating+';
               final isSelected = selectedRating == rating;
               return ChoiceChip(
-                label: Text(
-                  label,
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : textColor,
-                  ),
-                ),
+                label: rating == 0.0
+                    ? Text(
+                        UserProfileData.tr('Semua', 'All', 'Sadaya'),
+                        style: TextStyle(
+                          color: isSelected ? Colors.white : textColor,
+                        ),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.star_rounded,
+                            size: 16,
+                            color: isSelected ? Colors.white : Colors.amber,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '$rating+',
+                            style: TextStyle(
+                              color: isSelected ? Colors.white : textColor,
+                            ),
+                          ),
+                        ],
+                      ),
                 selected: isSelected,
                 selectedColor: Colors.orange,
                 backgroundColor: dropdownBg,

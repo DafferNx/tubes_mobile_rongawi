@@ -9,6 +9,7 @@ class Restaurant {
   final String address;
   final String openHours;
   final String description;
+  final int clickCount;
 
   const Restaurant({
     required this.name,
@@ -21,7 +22,67 @@ class Restaurant {
     this.address = 'Bandung, Jawa Barat',
     this.openHours = '10.00 - 22.00 WIB',
     this.description = 'Tempat makan rekomendasi di kawasan Bandung.',
+    this.clickCount = 0,
   });
+
+  Restaurant copyWith({
+    String? name,
+    String? category,
+    String? priceRange,
+    String? location,
+    String? distance,
+    double? rating,
+    String? imageUrl,
+    String? address,
+    String? openHours,
+    String? description,
+    int? clickCount,
+  }) => Restaurant(
+    name: name ?? this.name,
+    category: category ?? this.category,
+    priceRange: priceRange ?? this.priceRange,
+    location: location ?? this.location,
+    distance: distance ?? this.distance,
+    rating: rating ?? this.rating,
+    imageUrl: imageUrl ?? this.imageUrl,
+    address: address ?? this.address,
+    openHours: openHours ?? this.openHours,
+    description: description ?? this.description,
+    clickCount: clickCount ?? this.clickCount,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'category': category,
+    'priceRange': priceRange,
+    'location': location,
+    'distance': distance,
+    'rating': rating,
+    'imageUrl': imageUrl,
+    'address': address,
+    'openHours': openHours,
+    'description': description,
+    'clickCount': clickCount,
+  };
+
+  factory Restaurant.fromJson(Map<String, dynamic> json) => Restaurant(
+    name: (json['name'] ?? '').toString(),
+    category: (json['category'] ?? 'Sunda').toString(),
+    priceRange: (json['priceRange'] ?? 'Rp15rb - Rp30rb').toString(),
+    location: (json['location'] ?? 'Bandung').toString(),
+    distance: (json['distance'] ?? '1.0 km').toString(),
+    rating: (json['rating'] is num)
+        ? (json['rating'] as num).toDouble()
+        : double.tryParse('${json['rating']}') ?? 4.5,
+    imageUrl: (json['imageUrl'] ?? '').toString(),
+    address: (json['address'] ?? 'Bandung, Jawa Barat').toString(),
+    openHours: (json['openHours'] ?? '10.00 - 22.00 WIB').toString(),
+    description: (json['description'] ?? 'Tempat makan rekomendasi di kawasan Bandung.')
+        .toString(),
+    clickCount: (json['clickCount'] is int)
+        ? json['clickCount'] as int
+        : int.tryParse('${json['clickCount']}') ?? 0,
+  );
 }
 
 final List<String> kategoriKuliner = [

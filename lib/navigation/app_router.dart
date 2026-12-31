@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../features/auth/login_page.dart';
 import '../features/auth/register_page.dart';
+import '../features/community/submission_history_page.dart';
 import '../features/favorites/favorites_page.dart';
 import '../features/home/home_page.dart';
 import '../features/maps/maps_page.dart';
@@ -35,5 +36,6 @@ class AppRouter {
     '/register': (context) => const RegisterPage(),
     '/profile': (context) => const ProfilePage(),
     '/edit-profile': (context) => const EditProfilePage(),
+    '/submission-history': (context) => const SubmissionHistoryPage(),
   };
 }

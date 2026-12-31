@@ -106,15 +106,18 @@ class _MainScaffoldState extends State<MainScaffold> {
 
   Widget _tabPage(int index) {
     final pages = [
-      const HomePage(),
+      // ignore: prefer_const_constructors
+      HomePage(),
       SearchPage(key: _searchKey),
       ValueListenableBuilder<bool>(
         valueListenable: _mapActive,
         builder: (_, active, _) =>
             MapsPage(initialRestaurant: _mapDestination, active: active),
       ),
-      const FavoritesPage(),
-      const ProfilePage(),
+      // ignore: prefer_const_constructors
+      FavoritesPage(),
+      // ignore: prefer_const_constructors
+      ProfilePage(),
     ];
     return pages[index];
   }

@@ -89,7 +89,9 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final daftarKuliner = filteredRestaurants;
-    final isDark = UserProfileData.isDarkMode;
+    final isDark =
+        Theme.of(context).brightness == Brightness.dark ||
+        UserProfileData.isDarkMode;
     final bgColor = isDark ? const Color(0xFF121212) : Colors.white;
     final textColor = isDark ? Colors.white : Colors.black87;
     final searchBg = isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade100;

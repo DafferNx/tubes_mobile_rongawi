@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/widgets/route_choices.dart';
+import '../../core/widgets/top_toast.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
 import 'directions.dart';
@@ -231,18 +232,15 @@ class _MapsPageState extends State<MapsPage> {
   }
 
   void message(String text, {Future<bool> Function()? settings}) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 100),
-          action: settings == null
-              ? null
-              : SnackBarAction(label: 'Pengaturan', onPressed: settings),
-        ),
-      );
+    showTopToast(
+      context,
+      text,
+      backgroundColor: Colors.grey.shade900,
+      icon: Icons.info_outline,
+      duration: const Duration(milliseconds: 3500),
+      actionLabel: settings == null ? null : 'Pengaturan',
+      onAction: settings == null ? null : () => settings(),
+    );
   }
 
   Future<void> locate() async {
