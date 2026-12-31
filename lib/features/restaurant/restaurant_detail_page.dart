@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'menu_detail_page.dart';
 import '../../core/widgets/app_image.dart';
