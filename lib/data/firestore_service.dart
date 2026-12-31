@@ -127,4 +127,30 @@ class FirestoreService {
       await incrementCategoryClick(restaurant.category);
     }
   }
+
+  /// Menyimpan rating pengguna untuk restoran ke koleksi `ratings` & update rata-rata di `restaurants`.
+  static Future<void> saveRestaurantRating({
+    required String restaurantName,
+    required String userId,
+    required double rating,
+    required double newAverageRating,
+    String note = '',
+  }) async {
+    try {
+      final docKey = '${_docId(restaurantName)}_${_docId(userId)}';
+      await _db.collection('ratings').doc(docKey).set({
+        'restaurant_name': restaurantName,
+        'user_id': userId,
+        'rating': rating,
+        'note': note,
+        'updated_at': DateTime.now().toIso8601String(),
+      }, SetOptions(merge: true));
+
+      await _restaurantsRef.doc(_docId(restaurantName)).set({
+        'rating': newAverageRating,
+      }, SetOptions(merge: true));
+    } catch (_) {
+      // Abaikan jika Firebase belum aktif / offline; data tetap tersimpan lokal.
+    }
+  }
 }
