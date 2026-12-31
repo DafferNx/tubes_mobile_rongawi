@@ -1,6 +1,6 @@
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../features/favorites/favorites_page.dart';
 import '../data/dummy_restaurants.dart';

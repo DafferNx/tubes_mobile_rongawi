@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A scrollable panel with the same drag behaviour for touch and mouse.
 /// Wheel events have no drag sequence, so handle those before Scrollable.
