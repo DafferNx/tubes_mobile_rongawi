@@ -7,8 +7,9 @@ import '../../features/restaurant/restaurant_detail_page.dart';
 
 class FoodCard extends StatefulWidget {
   final Restaurant restaurant;
+  final int? trendingRank;
 
-  const FoodCard({super.key, required this.restaurant});
+  const FoodCard({super.key, required this.restaurant, this.trendingRank});
 
   @override
   State<FoodCard> createState() => _FoodCardState();
@@ -58,30 +59,71 @@ class _FoodCardState extends State<FoodCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Gambar Makanan dengan Sudut Membulat (Modul 4.3)
+            // Gambar Makanan dengan Sudut Membulat + Badge Trending/Klik
             Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  item.imageUrl,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      width: double.infinity,
-                      color: isDark
-                          ? Colors.orange.withValues(alpha: 0.15)
-                          : Colors.orange.shade50,
-                      child: const Center(
-                        child: Icon(
-                          Icons.fastfood,
-                          size: 36,
-                          color: Colors.orange,
-                        ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.asset(
+                        item.imageUrl,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          return Container(
+                            width: double.infinity,
+                            color: isDark
+                                ? Colors.orange.withValues(alpha: 0.15)
+                                : Colors.orange.shade50,
+                            child: const Center(
+                              child: Icon(
+                                Icons.fastfood,
+                                size: 36,
+                                color: Colors.orange,
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.local_fire_department,
+                            color: Colors.orange,
+                            size: 12,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            widget.trendingRank != null
+                                ? '#${widget.trendingRank} • ${ClickTracker.getRestaurantClickCount(item.name)}x'
+                                : '${ClickTracker.getRestaurantClickCount(item.name)}x',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 10),

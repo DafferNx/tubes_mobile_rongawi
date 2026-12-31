@@ -6,9 +6,6 @@ import '../../core/widgets/food_card.dart';
 import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
-import '../restaurant/restaurant_detail_page.dart';
-import '../search/filter_page.dart';
-import '../search/search_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -21,11 +18,11 @@ class _HomePageState extends State<HomePage> {
   String selectedCategory = 'Semua';
 
   List<Restaurant> get filteredRestaurants {
-    final allRestaurants = ClickTracker.restaurants;
+    final allTrending = ClickTracker.getTrendingRestaurants();
     if (selectedCategory == 'Semua') {
-      return allRestaurants;
+      return allTrending;
     }
-    return allRestaurants
+    return allTrending
         .where((item) => item.category == selectedCategory)
         .toList();
   }
@@ -105,7 +102,6 @@ class _HomePageState extends State<HomePage> {
         final daftarKuliner = filteredRestaurants;
         final recommendedCategories = ClickTracker.getRecommendedCategories();
         final trendingRestaurants = ClickTracker.getTrendingRestaurants();
-        final trendingEntries = ClickTracker.getTrendingTable();
 
         return Scaffold(
       backgroundColor: bgColor,
@@ -310,9 +306,6 @@ class _HomePageState extends State<HomePage> {
                 child: Row(
                   children: recommendedCategories.map((category) {
                     final isSelected = selectedCategory == category;
-                    final clickCount = ClickTracker.getCategoryClickCount(
-                      category,
-                    );
                     return Padding(
                       padding: const EdgeInsets.only(right: 14.0),
                       child: GestureDetector(
@@ -324,61 +317,30 @@ class _HomePageState extends State<HomePage> {
                         },
                         child: Column(
                           children: [
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Container(
-                                  width: 58,
-                                  height: 58,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? Colors.orange
-                                        : getCategoryPastelColor(
-                                            category,
-                                            isDark,
-                                          ),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: isSelected
-                                        ? Border.all(
-                                            color: Colors.orange.shade700,
-                                            width: 2,
-                                          )
-                                        : (isDark
-                                              ? Border.all(color: borderColor)
-                                              : null),
-                                  ),
-                                  child: Icon(
-                                    getCategoryIcon(category),
-                                    color: isSelected
-                                        ? Colors.white
-                                        : getCategoryIconColor(category),
-                                    size: 26,
-                                  ),
-                                ),
-                                if (category != 'Semua' && clickCount > 0)
-                                  Positioned(
-                                    top: -4,
-                                    right: -4,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
+                            Container(
+                              width: 58,
+                              height: 58,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? Colors.orange
+                                    : getCategoryPastelColor(category, isDark),
+                                borderRadius: BorderRadius.circular(16),
+                                border: isSelected
+                                    ? Border.all(
                                         color: Colors.orange.shade700,
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        '${clickCount}x',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                                        width: 2,
+                                      )
+                                    : (isDark
+                                          ? Border.all(color: borderColor)
+                                          : null),
+                              ),
+                              child: Icon(
+                                getCategoryIcon(category),
+                                color: isSelected
+                                    ? Colors.white
+                                    : getCategoryIconColor(category),
+                                size: 26,
+                              ),
                             ),
                             const SizedBox(height: 6),
                             Text(
@@ -422,36 +384,17 @@ class _HomePageState extends State<HomePage> {
                     return Container(
                       width: 165,
                       margin: const EdgeInsets.only(right: 12),
-                      child: FoodCard(restaurant: trendingRestaurants[index]),
+                      child: FoodCard(
+                        restaurant: trendingRestaurants[index],
+                        trendingRank: index + 1,
+                      ),
                     );
                   },
                 ),
               ),
               const SizedBox(height: 24),
 
-              // 5b. Tabel Trending (Statistik Popularitas Berdasarkan Jumlah Klik)
-              Text(
-                UserProfileData.tr(
-                  'Tabel Trending Kuliner',
-                  'Culinary Trending Table',
-                  'Tabél Trending Kuliner',
-                ),
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
-                ),
-              ),
-              const SizedBox(height: 10),
-              _buildTrendingTable(
-                entries: trendingEntries,
-                isDark: isDark,
-                textColor: textColor,
-                borderColor: borderColor,
-              ),
-              const SizedBox(height: 24),
-
-              // 6. Section Rekomendasi Kuliner (Grid 2 Kolom)
+              // 6. Section Rekomendasi Kuliner (Grid 2 Kolom, urut klik terbanyak dari kiri atas)
               _buildSectionHeader(
                 title: selectedCategory == 'Semua'
                     ? UserProfileData.tr(
@@ -477,7 +420,10 @@ class _HomePageState extends State<HomePage> {
                 ),
                 itemCount: daftarKuliner.length,
                 itemBuilder: (context, index) {
-                  return FoodCard(restaurant: daftarKuliner[index]);
+                  return FoodCard(
+                    restaurant: daftarKuliner[index],
+                    trendingRank: index + 1,
+                  );
                 },
               ),
             ],
@@ -486,168 +432,6 @@ class _HomePageState extends State<HomePage> {
       ),
         );
       },
-    );
-  }
-
-  Widget _buildTrendingTable({
-    required List<TrendingEntry> entries,
-    required bool isDark,
-    required Color textColor,
-    required Color borderColor,
-  }) {
-    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-    final headerBg = isDark
-        ? Colors.orange.withValues(alpha: 0.18)
-        : Colors.orange.shade50;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          Container(
-            color: headerBg,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 28,
-                  child: Text(
-                    '#',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: Colors.orange,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  flex: 4,
-                  child: Text(
-                    UserProfileData.tr('Restoran', 'Restaurant', 'Résto'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: textColor,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    UserProfileData.tr('Kategori', 'Category', 'Kategori'),
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: textColor,
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 48,
-                  child: Text(
-                    UserProfileData.tr('Klik', 'Clicks', 'Klik'),
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: textColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          ...entries.asMap().entries.map((mapEntry) {
-            final rank = mapEntry.key + 1;
-            final entry = mapEntry.value;
-            return InkWell(
-              onTap: () {
-                final restaurant = ClickTracker.findRestaurantByName(
-                  entry.restaurantName,
-                );
-                if (restaurant != null) {
-                  ClickTracker.recordRestaurantClick(restaurant);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          RestaurantDetailPage(restaurant: restaurant),
-                    ),
-                  );
-                }
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: borderColor, width: 0.7),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 28,
-                      child: Text(
-                        '$rank',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                          color: rank <= 3 ? Colors.orange : Colors.grey,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 4,
-                      child: Text(
-                        entry.restaurantName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: textColor,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        entry.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 48,
-                      child: Text(
-                        '${entry.clickCount}x',
-                        textAlign: TextAlign.right,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.orange,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ],
-      ),
     );
   }
 
