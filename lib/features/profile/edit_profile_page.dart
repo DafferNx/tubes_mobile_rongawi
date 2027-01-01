@@ -6,6 +6,7 @@ import '../../core/widgets/category_chip.dart';
 import '../../core/widgets/top_toast.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../services/app_storage_service.dart';
+import '../../services/rongawi_cloud.dart';
 
 /// Model data pengguna untuk berbagi state antar halaman (Bagian Orang 5)
 class UserProfileData {
@@ -368,7 +369,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
         source: dariKamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 80,
+        imageQuality: 78,
+        maxWidth: 960,
+        maxHeight: 960,
       );
       if (picked == null || !mounted) return;
 
@@ -402,8 +405,11 @@ class _EditProfilePageState extends State<EditProfilePage> {
     }
   }
 
+  bool _saving = false;
   Future<void> _simpanProfil() async {
+    if (_saving) return;
     if (_formKey.currentState!.validate()) {
+      setState(() => _saving = true);
       final user = UserProfileData.currentUser;
       user.fullName = _nameController.text.trim();
       user.bio = _bioController.text.trim();
@@ -411,7 +417,20 @@ class _EditProfilePageState extends State<EditProfilePage> {
       user.favoriteCategory = _selectedCategory;
       user.avatarUrl = _selectedAvatar;
       user.uploadedFileName = _uploadedFileName;
-      await AppStorageService.instance.persistCurrentUser();
+      try {
+        await AppStorageService.instance.persistCurrentUser();
+      } catch (e) {
+        if (mounted) {
+          setState(() => _saving = false);
+          showTopToast(
+            context,
+            cloudError(e),
+            backgroundColor: Colors.red,
+            icon: Icons.error_outline,
+          );
+        }
+        return;
+      }
 
       if (!mounted) return;
       showTopToast(
@@ -425,7 +444,10 @@ class _EditProfilePageState extends State<EditProfilePage> {
         icon: Icons.check_circle,
       );
 
-      Navigator.pop(context, true);
+      if (ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.canPop(context)) {
+        Navigator.pop(context, true);
+      }
     }
   }
 
@@ -655,7 +677,11 @@ class _EditProfilePageState extends State<EditProfilePage> {
 
                 // 4. Bio Singkat
                 _buildFieldLabel(
-                  tr('Bio Kuliner', 'Culinary Bio', 'Bio Kuliner'),
+                  tr(
+                    'Bio Kuliner (opsional)',
+                    'Culinary Bio (optional)',
+                    'Bio Kuliner (opsional)',
+                  ),
                   textColor,
                 ),
                 const SizedBox(height: 6),
@@ -671,16 +697,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
                     ),
                     icon: Icons.edit_note_outlined,
                   ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return tr(
-                        'Bio singkat tidak boleh kosong',
-                        'Bio cannot be empty',
-                        'Bio teu kénging kosong',
-                      );
-                    }
-                    return null;
-                  },
                 ),
                 const SizedBox(height: 18),
 
@@ -722,7 +738,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    onPressed: _simpanProfil,
+                    onPressed: _saving ? null : _simpanProfil,
                     child: Text(
                       tr(
                         'Simpan Perubahan',

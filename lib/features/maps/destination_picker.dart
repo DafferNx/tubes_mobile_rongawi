@@ -1,37 +1,138 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../data/dummy_restaurants.dart';
+import 'package:geolocator/geolocator.dart';
+
+import 'location_fix.dart';
 
 class DestinationPicker extends StatefulWidget {
-  const DestinationPicker({super.key, required this.place, this.initial});
-  final Restaurant place;
+  const DestinationPicker({
+    super.key,
+    required this.name,
+    required this.address,
+    this.initial,
+    this.pin,
+    this.hint = 'Titik ini hanya digunakan selama sesi peta ini.',
+  });
+  final String name, address, hint;
+  final LatLng? pin;
   final LatLng? initial;
   @override
   State<DestinationPicker> createState() => _DestinationPickerState();
 }
 
 class _DestinationPickerState extends State<DestinationPicker> {
-  LatLng? selected;
+  late LatLng? selected = widget.pin;
+  final controller = MapController();
+  bool locating = false;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> centerOnDevice() async {
+    setState(() => locating = true);
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (!mounted) return;
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        throw StateError('GPS');
+      }
+      Position? recent;
+      try {
+        recent = await Geolocator.getLastKnownPosition().timeout(
+          const Duration(milliseconds: 250),
+        );
+      } catch (_) {
+        /* No cached reading on this device. */
+      }
+      if (!mounted) return;
+      final fix = recent != null && fastFix(recent)
+          ? recent
+          : await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                timeLimit: Duration(seconds: 12),
+              ),
+            );
+      if (!mounted) return;
+      controller.move(LatLng(fix.latitude, fix.longitude), 17);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Akurasi ±${fix.accuracy.ceil()} m. Ketuk lokasi tempat makan untuk memilih pin.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'GPS tidak tersedia. Geser peta dan ketuk lokasi secara manual.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final place = widget.place;
     return Scaffold(
-      appBar: AppBar(title: const Text('Pilih titik tujuan')),
+      appBar: AppBar(
+        title: const Text('Pilih titik tujuan'),
+        actions: [
+          IconButton(
+            tooltip: 'Pusatkan ke lokasi saya',
+            onPressed: locating ? null : centerOnDevice,
+            icon: locating
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.my_location),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [
-            ListTile(title: Text(place.name), subtitle: Text(place.address)),
+            ListTile(
+              title: Text(
+                widget.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                widget.address,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             Expanded(
               child: Stack(
                 children: [
                   FlutterMap(
+                    mapController: controller,
                     options: MapOptions(
                       initialCenter:
-                          widget.initial ?? const LatLng(-6.906, 107.613),
-                      initialZoom: widget.initial == null ? 13 : 16,
+                          widget.pin ??
+                          widget.initial ??
+                          const LatLng(-6.906, 107.613),
+                      initialZoom: widget.pin == null && widget.initial == null
+                          ? 13
+                          : 16,
                       maxZoom: 19,
                       minZoom: 3,
                       onTap: (_, point) => setState(() => selected = point),
@@ -98,7 +199,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 4),
-                  const Text('Titik ini hanya digunakan selama sesi peta ini.'),
+                  Text(widget.hint),
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: selected == null

@@ -4,7 +4,7 @@ import '../../core/widgets/app_image.dart';
 import '../../core/widgets/fullscreen_image_viewer.dart';
 import '../../core/widgets/route_choices.dart';
 import '../../core/widgets/star_rating_widget.dart';
-import '../../core/widgets/top_toast.dart';
+import '../../core/widgets/favorite_action.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../navigation/main_scaffold.dart';
 import '../../services/app_storage_service.dart';
@@ -24,48 +24,36 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
   final PageController _galleryController = PageController();
   int _currentImageIndex = 0;
 
-  final List<String> _defaultGalleryImages = const [
-    'assets/images/image_03.jpg',
-    'assets/images/image_01.jpg',
-    'assets/images/image_02.jpg',
-  ];
-
-  // Daftar menu dengan atribut spesifik (kalori, waktu, level, kategori)
-  final List<Map<String, dynamic>> menuList = const [
-    {
-      'name': 'Seblak Komplit Special',
-      'price': 'Rp 25.000',
-      'image': 'assets/images/image_05.jpg',
-      'description':
-          'Seblak dengan isian kerupuk, bakso, sosis, ceker, dan telur.',
-      'calories': '450 Kalori',
-      'prepTime': '15 Menit',
-      'spicyLevel': 'Pedas Level 3',
-      'category': 'Makanan Utama',
-      'isFavorite': true,
-    },
-    {
-      'name': 'Mie Ayam Bakso Spesial',
-      'price': 'Rp 20.000',
-      'image': 'assets/images/image_06.jpg',
-      'description':
-          'Mie kenyal dengan cincangan ayam gurih dan bakso sapi asli.',
-      'calories': '400 Kalori',
-      'prepTime': '12 Menit',
-      'category': 'Makanan Utama',
-      'isFavorite': true,
-    },
-    {
-      'name': 'Es Teh Manis',
-      'price': 'Rp 5.000',
-      'image': 'assets/images/image_04.jpg',
-      'description': 'Minuman es teh segar manis alami.',
-      'calories': '90 Kalori',
-      'prepTime': '5 Menit',
-      'category': 'Minuman',
-      'isFavorite': false,
-    },
-  ];
+  List<Map<String, String>> _menus(Restaurant place) {
+    final defaults = {
+      'price': place.priceRange,
+      'image': place.imageUrl,
+      'description': place.description,
+      'category': place.category,
+    };
+    if (place.menu.isNotEmpty) {
+      return [
+        for (final item in place.menu) {...defaults, ...item},
+      ];
+    }
+    // Legacy catalog only describes specialties, not individual prices.
+    const specialties = {
+      'Seblak Mercon Bandung': ['Seblak'],
+      'Bakso Cuanki Serayu': ['Bakso cuanki', 'Batagor'],
+      'Kopi Toko Djawa': ['Es kopi susu gula aren'],
+      'Mie Ayam Cipaganti': ['Mie yamin manis', 'Mie yamin asin'],
+      'Warung Nasi Ibu Imas': ['Ayam bakar', 'Karedok leunca'],
+      'Sejiwa Coffee': ['Kopi spesialti', 'Pastry'],
+    };
+    return [
+      for (final name in specialties[place.name] ?? const <String>[])
+        {
+          ...defaults,
+          'name': name,
+          'price': 'Kisaran tempat • ${place.priceRange}',
+        },
+    ];
+  }
 
   @override
   void dispose() {
@@ -78,11 +66,16 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
     if (place.imageUrl.trim().isNotEmpty) {
       result.add(place.imageUrl.trim());
     }
-    for (final img in _defaultGalleryImages) {
+    for (final img in [
+      ...place.gallery,
+      for (final item in place.menu)
+        if (item['image'] != null) item['image']!,
+    ]) {
       if (!result.contains(img)) {
         result.add(img);
       }
     }
+    if (result.isEmpty) result.add('');
     return result;
   }
 
@@ -104,6 +97,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
   @override
   Widget build(BuildContext context) {
     final place = widget.restaurant ?? dummyRestaurants.first;
+    final menuList = _menus(place);
     final galleryImages = _buildGallery(place);
     final isDark =
         Theme.of(context).brightness == Brightness.dark ||
@@ -138,29 +132,8 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                   isFav ? Icons.favorite : Icons.favorite_border,
                   color: isFav ? Colors.red : null,
                 ),
-                onPressed: () async {
-                  await AppStorageService.instance.toggleFavorite(place.name);
-                  if (!context.mounted) return;
-                  final nowFav = AppStorageService.instance.isFavorite(
-                    place.name,
-                  );
-                  showTopToast(
-                    context,
-                    nowFav
-                        ? UserProfileData.tr(
-                            '${place.name} ditambahkan ke favorit',
-                            '${place.name} added to favorites',
-                          )
-                        : UserProfileData.tr(
-                            '${place.name} dihapus dari favorit',
-                            '${place.name} removed from favorites',
-                          ),
-                    icon: nowFav ? Icons.favorite : Icons.favorite_border,
-                    backgroundColor: nowFav
-                        ? Colors.orange.shade700
-                        : Colors.grey.shade700,
-                  );
-                },
+                onPressed: () =>
+                    changeFavorite(context, place.name, feedback: true),
               );
             },
           ),
@@ -492,20 +465,22 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      userRecord != null
-                                          ? UserProfileData.tr(
-                                              'Rating Kamu',
-                                              'Your Rating',
-                                            )
-                                          : UserProfileData.tr(
-                                              'Beri Rating Tempat Ini',
-                                              'Rate This Place',
-                                            ),
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.bold,
-                                        color: textColor,
+                                    Expanded(
+                                      child: Text(
+                                        userRecord != null
+                                            ? UserProfileData.tr(
+                                                'Rating Kamu',
+                                                'Your Rating',
+                                              )
+                                            : UserProfileData.tr(
+                                                'Beri Rating Tempat Ini',
+                                                'Rate This Place',
+                                              ),
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold,
+                                          color: textColor,
+                                        ),
                                       ),
                                     ),
                                     if (userRecord != null)
@@ -536,8 +511,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                                 const SizedBox(height: 6),
                                 Center(
                                   child: InteractiveStarBar(
-                                    rating:
-                                        userRecord?.rating.round() ?? 0,
+                                    rating: userRecord?.rating.round() ?? 0,
                                     starSize: 34,
                                     onChanged: (stars) {
                                       showRatingBottomSheet(
@@ -622,18 +596,21 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  if (menuList.isEmpty) const Text('Menu belum ditambahkan.'),
                   ListView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: menuList.length,
                     itemBuilder: (context, index) {
                       final item = menuList[index];
-                      return Container(
+                      return Card(
                         margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: cardColor,
+                        color: cardColor,
+                        elevation: 0,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: borderColor),
+                          side: BorderSide(color: borderColor),
                         ),
                         child: ListTile(
                           contentPadding: const EdgeInsets.symmetric(
@@ -643,14 +620,14 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                           leading: ClipRRect(
                             borderRadius: BorderRadius.circular(10),
                             child: AppImage(
-                              path: item['image'] as String,
+                              path: item['image']!,
                               width: 60,
                               height: 60,
                               fit: BoxFit.cover,
                             ),
                           ),
                           title: Text(
-                            item['name'] as String,
+                            item['name']!,
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: textColor,
@@ -661,7 +638,7 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                             children: [
                               const SizedBox(height: 2),
                               Text(
-                                item['price'] as String,
+                                item['price']!,
                                 style: const TextStyle(
                                   color: Colors.orange,
                                   fontWeight: FontWeight.w600,
@@ -679,16 +656,15 @@ class _RestaurantDetailPageState extends State<RestaurantDetailPage> {
                               context,
                               MaterialPageRoute(
                                 builder: (context) => MenuDetailPage(
-                                  name: item['name'] as String,
-                                  price: item['price'] as String,
-                                  image: item['image'] as String,
-                                  description: item['description'] as String,
-                                  calories: item['calories'] as String?,
-                                  prepTime: item['prepTime'] as String?,
-                                  category: item['category'] as String?,
-                                  spicyLevel: item['spicyLevel'] as String?,
-                                  isFavorite:
-                                      (item['isFavorite'] as bool?) ?? false,
+                                  name: item['name']!,
+                                  price: item['price']!,
+                                  image: item['image']!,
+                                  description: item['description']!,
+                                  calories: item['calories'],
+                                  prepTime: item['prepTime'],
+                                  category: item['category'],
+                                  spicyLevel: item['spicyLevel'],
+                                  restaurantName: place.name,
                                 ),
                               ),
                             );

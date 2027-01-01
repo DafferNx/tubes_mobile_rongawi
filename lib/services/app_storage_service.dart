@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/dummy_restaurants.dart';
 import '../features/profile/edit_profile_page.dart';
 import 'notification_service.dart';
+import 'rongawi_cloud.dart';
+import '../data/click_tracker.dart';
 
 /// Konstanta nama koleksi Firebase Firestore sesuai kesepakatan tim.
 class FirestoreCollections {
@@ -17,15 +19,6 @@ class FirestoreCollections {
   static const String favorites = 'favorites';
   static const String submissions = 'submissions';
   static const String friends = 'friends';
-}
-
-/// Backend integration swap point.
-/// Replace the local SharedPreferences persistence inside [AppStorageService]
-/// with Firebase (Auth + Firestore + Storage), Supabase, or a REST API
-/// (Laravel / Node.js / NestJS) without changing any UI widgets.
-class BackendConfig {
-  static const String mode = 'local_persistent';
-  static const String apiBaseUrl = 'http://10.0.2.2:8000/api';
 }
 
 class TrendingStat {
@@ -277,6 +270,8 @@ class PlaceSubmission {
 
   PlaceSubmission copyWith({
     String? status,
+    String? mapsUrl,
+    String? submittedByEmail,
     String? rejectionReason,
     bool clearRejectionReason = false,
   }) {
@@ -288,11 +283,11 @@ class PlaceSubmission {
       location: location,
       priceRange: priceRange,
       openHours: openHours,
-      mapsUrl: mapsUrl,
+      mapsUrl: mapsUrl ?? this.mapsUrl,
       description: description,
       imagePath: imagePath,
       submittedByName: submittedByName,
-      submittedByEmail: submittedByEmail,
+      submittedByEmail: submittedByEmail ?? this.submittedByEmail,
       status: status ?? this.status,
       rejectionReason: clearRejectionReason
           ? null
@@ -309,7 +304,9 @@ class PlaceSubmission {
     location: location,
     distance: '1.5 km',
     rating: 4.7,
-    imageUrl: imagePath.trim().isEmpty ? 'assets/images/image_09.jpg' : imagePath,
+    imageUrl: imagePath.trim().isEmpty
+        ? 'assets/images/image_09.jpg'
+        : imagePath,
     address: address.trim().isEmpty ? '$location, Bandung' : address,
     openHours: openHours.trim().isEmpty ? '10.00 - 22.00 WIB' : openHours,
     description: description.trim().isEmpty
@@ -352,9 +349,8 @@ class PlaceSubmission {
         submittedByEmail: (json['submittedByEmail'] ?? '').toString(),
         status: (json['status'] ?? 'pending').toString(),
         rejectionReason: json['rejectionReason'] as String?,
-        createdAtIso:
-            (json['createdAtIso'] ?? DateTime.now().toIso8601String())
-                .toString(),
+        createdAtIso: (json['createdAtIso'] ?? DateTime.now().toIso8601String())
+            .toString(),
       );
 }
 
@@ -366,7 +362,8 @@ class FriendProfile {
   final String favoriteSpot;
   final String favoriteCategory;
   final String avatarAsset;
-  final String status; // 'friend' | 'pending_sent' | 'pending_received' | 'suggested'
+  final String
+  status; // 'friend' | 'pending_sent' | 'pending_received' | 'suggested'
 
   const FriendProfile({
     required this.id,
@@ -426,6 +423,7 @@ class AppStorageService {
   static const _kAutoLocationKey = 'bf_auto_location_v1';
   static const _kSubmissionsKey = 'bf_submissions_v1';
   static const _kFriendsKey = 'bf_friends_v1';
+  static const _guestFavoritesKey = 'rongawi_guest_favorites_v1';
   static const _kFavoritesKey = 'bf_favorites_v1';
   static const _kTrendingKey = 'bf_trending_v1';
   static const _kRatingsKey = 'bf_ratings_v1';
@@ -483,7 +481,8 @@ class AppStorageService {
       priceRange: 'Rp18rb - Rp35rb',
       openHours: '09.00 - 23.00 WIB',
       mapsUrl: 'https://maps.google.com/?q=Dipatiukur+Bandung',
-      description: 'Spot nugas mahasiswa dengan es kopi susu dan roti bakar klasik.',
+      description:
+          'Spot nugas mahasiswa dengan es kopi susu dan roti bakar klasik.',
       imagePath: 'assets/images/image_08.jpg',
       submittedByName: 'Raka Pratama',
       submittedByEmail: 'raka.foodies@bandung.id',
@@ -621,7 +620,29 @@ class AppStorageService {
   SharedPreferences? _prefs;
   bool _initialized = false;
 
-  Future<void> init() async {
+  RongawiCloud? cloud;
+  bool get passwordProvider =>
+      cloud?.auth.currentUser?.providerData.any(
+        (p) => p.providerId == 'password',
+      ) ??
+      UserProfileData.currentUser.password.isNotEmpty;
+  Future<void> init({bool firebase = false}) async {
+    if (firebase) {
+      _applyGuestMode();
+      _prefs = await SharedPreferences.getInstance();
+      final user = UserProfileData.currentUser;
+      user.theme = _prefs!.getString(_kThemeKey) ?? 'Light';
+      user.language = _prefs!.getString(_kLanguageKey) ?? 'Indonesia';
+      user.notificationsEnabled = _prefs!.getBool(_kNotifEnabledKey) ?? true;
+      user.autoLocation = _prefs!.getBool(_kAutoLocationKey) ?? false;
+      restoreGuestFavorites();
+      submissionsNotifier.value = [];
+      restoreGuestRatings();
+      friendsNotifier.value = [];
+      cloud = RongawiCloud(this);
+      await cloud!.init();
+      return;
+    }
     if (_initialized) return;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -781,8 +802,7 @@ class AppStorageService {
     user.email = '';
     user.phone = '';
     user.location = 'Dago';
-    user.bio =
-        'Jelajahi rekomendasi kuliner terbaik di Bandung. Masuk untuk mengajukan tempat dan terhubung dengan teman kuliner.';
+    user.bio = 'Jelajahi rekomendasi kuliner terbaik di Bandung. Masuk untuk mengajukan tempat dan terhubung dengan teman kuliner.';
     user.favoriteCategory = 'Seblak';
     user.avatarUrl = '';
     user.uploadedFileName = null;
@@ -866,7 +886,9 @@ class AppStorageService {
   }
 
   void _syncClickCountsToCatalog(List<TrendingStat> stats) {
-    final map = {for (final s in stats) s.restaurantName.toLowerCase(): s.clickCount};
+    final map = {
+      for (final s in stats) s.restaurantName.toLowerCase(): s.clickCount,
+    };
     for (var i = 0; i < dummyRestaurants.length; i++) {
       final count = map[dummyRestaurants[i].name.toLowerCase()];
       if (count != null && count != dummyRestaurants[i].clickCount) {
@@ -876,6 +898,7 @@ class AppStorageService {
   }
 
   String get _activeUserId {
+    if (cloud != null) return cloud!.auth.currentUser?.uid ?? "guest";
     final user = UserProfileData.currentUser;
     if (user.isLoggedIn && user.email.trim().isNotEmpty) {
       return user.email.trim().toLowerCase();
@@ -884,6 +907,28 @@ class AppStorageService {
   }
 
   // -------------------- FAVORITES & TRENDING --------------------
+
+  static const _guestRatingsKey = 'rongawi_guest_ratings_v1';
+  void restoreGuestRatings() {
+    final rows = _prefs?.getStringList(_guestRatingsKey) ?? const <String>[];
+    ratingsNotifier.value = [
+      for (final row in rows) RatingRecord.fromJson(jsonDecode(row)),
+    ];
+  }
+
+  void resetCloudSession() {
+    _applyGuestMode();
+    restoreGuestFavorites();
+    restoreGuestRatings();
+  }
+
+  void restoreGuestFavorites() {
+    final rows = _prefs?.getStringList(_guestFavoritesKey) ?? const <String>[];
+    favoritesNotifier.value = [
+      for (final name in rows)
+        FavoriteRecord(userId: 'guest', restaurantName: name, createdAt: ''),
+    ];
+  }
 
   bool isFavorite(String restaurantName) {
     final uid = _activeUserId;
@@ -904,12 +949,15 @@ class AppStorageService {
         .where((f) => f.userId == uid)
         .map((f) => f.restaurantName.trim().toLowerCase())
         .toSet();
-    return dummyRestaurants
+    return (cloud == null ? dummyRestaurants : ClickTracker.restaurants)
         .where((r) => names.contains(r.name.trim().toLowerCase()))
         .toList();
   }
 
   Future<void> toggleFavorite(String restaurantName) async {
+    if (cloud != null && _activeUserId != "guest") {
+      return cloud!.favorite(restaurantName, isFavorite(restaurantName));
+    }
     final uid = _activeUserId;
     final target = restaurantName.trim().toLowerCase();
     final current = List<FavoriteRecord>.from(favoritesNotifier.value);
@@ -928,8 +976,23 @@ class AppStorageService {
         ),
       );
     }
+    final previous = favoritesNotifier.value;
     favoritesNotifier.value = current;
-    await _saveFavorites();
+    try {
+      if (uid == 'guest') {
+        final ok = await _prefs?.setStringList(_guestFavoritesKey, [
+          for (final record in current)
+            if (record.userId == 'guest') record.restaurantName,
+        ]);
+        if (ok == false) throw StateError('Gagal menyimpan favorit');
+      }
+      if (cloud == null) await _saveFavorites();
+    } catch (_) {
+      if (identical(favoritesNotifier.value, current)) {
+        favoritesNotifier.value = previous;
+      }
+      rethrow;
+    }
   }
 
   // -------------------- RATINGS (BAGIAN ORANG 2) --------------------
@@ -960,10 +1023,12 @@ class AppStorageService {
     double baseRating, {
     int baseWeight = 5,
   }) {
+    if (targetKey.startsWith('menu:')) baseWeight = 0;
     final matched = getRatingsFor(targetKey);
     if (matched.isEmpty) return baseRating;
     final sum = matched.fold<double>(0, (acc, r) => acc + r.rating);
-    final avg = ((baseRating * baseWeight) + sum) / (baseWeight + matched.length);
+    final avg =
+        ((baseRating * baseWeight) + sum) / (baseWeight + matched.length);
     return double.parse(avg.toStringAsFixed(1));
   }
 
@@ -1004,7 +1069,18 @@ class AppStorageService {
       current.insert(0, record);
     }
 
+    if (cloud != null && UserProfileData.currentUser.isLoggedIn) {
+      await cloud!.rate(record);
+      return getEffectiveRating(targetKey, baseRating ?? clamped);
+    }
     ratingsNotifier.value = current;
+    if (cloud != null) {
+      await _prefs?.setStringList(_guestRatingsKey, [
+        for (final r in current)
+          if (r.userId == 'guest') jsonEncode(r.toJson()),
+      ]);
+      return getEffectiveRating(targetKey, baseRating ?? clamped);
+    }
     await _saveRatings();
 
     // Update effective rating in dummyRestaurants catalog if this is a restaurant
@@ -1071,6 +1147,10 @@ class AppStorageService {
     await _prefs?.setString(_kThemeKey, user.theme);
     await _prefs?.setBool(_kNotifEnabledKey, user.notificationsEnabled);
     await _prefs?.setBool(_kAutoLocationKey, user.autoLocation);
+    if (cloud != null) {
+      if (user.isLoggedIn) await cloud!.saveProfile();
+      return;
+    }
 
     if (user.isLoggedIn && user.email.trim().isNotEmpty) {
       final idx = _accounts.indexWhere(
@@ -1101,13 +1181,22 @@ class AppStorageService {
 
   Future<(bool ok, String message)> login(
     String email,
-    String password,
-  ) async {
+    String password, {
+    bool remember = true,
+  }) async {
+    if (cloud != null) {
+      return cloud!.signIn(() async {
+        await cloud!.auth.signInWithEmailAndPassword(
+          email: email.trim(),
+          password: password,
+        );
+      }, remember: remember);
+    }
     final cleanEmail = email.trim();
     final existing = _findAccountByEmail(cleanEmail);
 
     if (existing != null) {
-      if (existing.password != password) {
+      if (existing.password.isEmpty || existing.password != password) {
         return (
           false,
           UserProfileData.tr(
@@ -1123,64 +1212,45 @@ class AppStorageService {
       return (true, 'OK');
     }
 
-    // Create a local 'user' account for new valid emails for smooth demoing.
-    final fallbackName = cleanEmail.split('@').first.replaceAll('.', ' ');
-    final displayName = fallbackName.isEmpty
-        ? 'Member Bandung'
-        : fallbackName
-              .split(' ')
-              .where((w) => w.isNotEmpty)
-              .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
-              .join(' ');
-    final created = AuthAccount(
-      fullName: displayName,
-      email: cleanEmail,
-      phone: '081234567890',
-      password: password,
-      location: 'Dago',
-      bio: 'Pecinta kuliner baru di Bandung Foodies.',
-      favoriteCategory: 'Seblak',
-      avatarUrl: '',
-      role: 'user',
+    return (
+      false,
+      UserProfileData.tr(
+        'Akun belum terdaftar. Silakan daftar dahulu.',
+        'Account not found. Please register first.',
+        'Akun teu acan kadaptar. Mangga daptar heula.',
+      ),
     );
-    _accounts.add(created);
-    await _saveAccounts();
-    _applyAccountToCurrentUser(created, isLoggedIn: true);
-    await _prefs?.setString(_kActiveEmailKey, created.email);
-    UserProfileData.notifySettingsChanged();
-    return (true, 'OK');
   }
 
   Future<void> loginWithGoogle({
     required String name,
     required String email,
     required String avatar,
-    String role = 'user',
   }) async {
-    final existing = _findAccountByEmail(email);
-    final AuthAccount account;
-    if (existing != null) {
-      account = existing.copyWith(fullName: name, avatarUrl: avatar, role: role);
-      final idx = _accounts.indexWhere(
-        (a) => a.email.toLowerCase() == email.trim().toLowerCase(),
-      );
-      if (idx >= 0) _accounts[idx] = account;
-    } else {
-      account = AuthAccount(
-        fullName: name,
-        email: email.trim(),
-        phone: role == 'admin' ? '081100220033' : '081234567890',
-        password: role == 'admin' ? 'admin123' : 'bandung123',
-        location: role == 'admin' ? 'Braga' : 'Dago',
-        bio: role == 'admin'
-            ? 'Kurator resmi rekomendasi kuliner & verifikator pengajuan Bandung Foodies.'
-            : 'Pecinta kuliner pedas dan kopi susu gula aren di sudut kota Bandung.',
-        favoriteCategory: role == 'admin' ? 'Sunda' : 'Seblak',
-        avatarUrl: avatar,
-        role: role,
-      );
-      _accounts.add(account);
+    final previous = _findAccountByEmail(email);
+    if (previous != null) {
+      if (previous.role != 'user' || previous.password.isNotEmpty) {
+        throw StateError(
+          'Gunakan password untuk masuk ke akun yang sudah ada.',
+        );
+      }
+      _applyAccountToCurrentUser(previous, isLoggedIn: true);
+      await _prefs?.setString(_kActiveEmailKey, previous.email);
+      UserProfileData.notifySettingsChanged();
+      return;
     }
+    final account = AuthAccount(
+      fullName: name,
+      email: email.trim(),
+      phone: '',
+      password: '',
+      location: 'Dago',
+      bio: '',
+      favoriteCategory: 'Seblak',
+      avatarUrl: avatar,
+      role: 'user',
+    );
+    _accounts.add(account);
     await _saveAccounts();
     _applyAccountToCurrentUser(account, isLoggedIn: true);
     await _prefs?.setString(_kActiveEmailKey, account.email);
@@ -1194,6 +1264,21 @@ class AppStorageService {
     required String location,
     required String password,
   }) async {
+    if (cloud != null) {
+      return cloud!.signIn(
+        () async {
+          await cloud!.auth.createUserWithEmailAndPassword(
+            email: email.trim(),
+            password: password,
+          );
+        },
+        initial: {
+          'fullName': fullName.trim(),
+          'phone': phone.trim(),
+          'location': location,
+        },
+      );
+    }
     final cleanEmail = email.trim();
     if (_findAccountByEmail(cleanEmail) != null) {
       return (
@@ -1226,12 +1311,18 @@ class AppStorageService {
   }
 
   Future<void> logout() async {
+    if (cloud != null) await cloud!.logout();
     _applyGuestMode();
     await _prefs?.remove(_kActiveEmailKey);
     UserProfileData.notifySettingsChanged();
   }
 
   Future<void> deleteCurrentAccount() async {
+    if (cloud != null) {
+      await cloud!.logout(delete: true);
+      _applyGuestMode();
+      return;
+    }
     final email = UserProfileData.currentUser.email.trim().toLowerCase();
     // Keep seeded admin account recoverable unless explicitly needed, remove user
     _accounts.removeWhere((a) => a.email.toLowerCase() == email);
@@ -1239,13 +1330,35 @@ class AppStorageService {
     await logout();
   }
 
+  bool requiresPassword(String email) {
+    final existing = _findAccountByEmail(email);
+    return existing != null &&
+        (existing.role != 'user' || existing.password.isNotEmpty);
+  }
+
+  bool emailTaken(String email) =>
+      email.trim().toLowerCase() != _activeUserId &&
+      _findAccountByEmail(email) != null;
+
   Future<void> updateEmail(String newEmail) async {
+    if (cloud != null) {
+      return cloud!.account.verifyBeforeUpdateEmail(newEmail.trim());
+    }
     final user = UserProfileData.currentUser;
     final oldEmail = user.email.trim().toLowerCase();
     final cleanNew = newEmail.trim();
-    final idx = _accounts.indexWhere(
-      (a) => a.email.toLowerCase() == oldEmail,
-    );
+    if (!user.isLoggedIn || cleanNew.isEmpty || emailTaken(cleanNew)) {
+      throw StateError('Email tidak tersedia');
+    }
+    submissionsNotifier.value = [
+      for (final entry in submissionsNotifier.value)
+        if (entry.submittedByEmail.trim().toLowerCase() == oldEmail)
+          entry.copyWith(submittedByEmail: cleanNew)
+        else
+          entry,
+    ];
+    await _saveSubmissions();
+    final idx = _accounts.indexWhere((a) => a.email.toLowerCase() == oldEmail);
     user.email = cleanNew;
     if (idx >= 0) {
       _accounts[idx] = _accounts[idx].copyWith(email: cleanNew);
@@ -1261,13 +1374,43 @@ class AppStorageService {
   }
 
   Future<void> updatePassword(String newPassword) async {
+    if (cloud != null) return cloud!.account.updatePassword(newPassword);
     UserProfileData.currentUser.password = newPassword;
     await persistCurrentUser();
   }
 
   // -------------------- SUBMISSIONS & ADMIN --------------------
 
+  List<PlaceSubmission> get mySubmissions =>
+      cloud != null &&
+          UserProfileData.currentUser.isLoggedIn &&
+          !UserProfileData.currentUser.isAdmin
+      ? submissionsNotifier.value
+      : !UserProfileData.currentUser.isLoggedIn
+      ? []
+      : submissionsNotifier.value
+            .where(
+              (s) =>
+                  s.submittedByEmail.trim().toLowerCase() ==
+                  UserProfileData.currentUser.email.trim().toLowerCase(),
+            )
+            .toList();
+
+  void _requireAdmin() {
+    if (!UserProfileData.currentUser.isAdmin) {
+      throw StateError('Akses admin diperlukan');
+    }
+  }
+
   Future<void> submitPlace(PlaceSubmission submission) async {
+    if (cloud != null) return cloud!.submit(submission);
+    if (!UserProfileData.currentUser.isLoggedIn ||
+        submission.submittedByEmail.trim().toLowerCase() != _activeUserId ||
+        submission.status != 'pending') {
+      throw StateError(
+        'Pengajuan harus memakai akun aktif dan menunggu verifikasi',
+      );
+    }
     final next = [submission, ...submissionsNotifier.value];
     submissionsNotifier.value = next;
     await _saveSubmissions();
@@ -1286,6 +1429,8 @@ class AppStorageService {
   }
 
   Future<void> publishDirectlyAsAdmin(PlaceSubmission submission) async {
+    _requireAdmin();
+    if (cloud != null) return cloud!.submit(submission, direct: true);
     final approved = submission.copyWith(
       status: 'approved',
       clearRejectionReason: true,
@@ -1304,10 +1449,27 @@ class AppStorageService {
     );
   }
 
+  Future<void> updateSubmissionPin(String id, String mapsUrl) async {
+    _requireAdmin();
+    if (cloud != null) {
+      return cloud!.submissions.doc(id).update({'mapsUrl': mapsUrl});
+    }
+    submissionsNotifier.value = [
+      for (final sub in submissionsNotifier.value)
+        if (sub.id == id && sub.status == 'pending')
+          sub.copyWith(mapsUrl: mapsUrl)
+        else
+          sub,
+    ];
+    await _saveSubmissions();
+  }
+
   Future<void> approveSubmission(String id) async {
+    _requireAdmin();
+    if (cloud != null) return cloud!.decide(id);
     PlaceSubmission? target;
     final next = submissionsNotifier.value.map((sub) {
-      if (sub.id == id) {
+      if (sub.id == id && sub.status == 'pending') {
         final updated = sub.copyWith(
           status: 'approved',
           clearRejectionReason: true,
@@ -1336,12 +1498,14 @@ class AppStorageService {
   }
 
   Future<void> rejectSubmission(String id, String reason) async {
+    _requireAdmin();
     PlaceSubmission? target;
     final cleanReason = reason.trim().isEmpty
         ? 'Data belum lengkap, silakan perbarui dan ajukan kembali.'
         : reason.trim();
+    if (cloud != null) return cloud!.decide(id, rejection: cleanReason);
     final next = submissionsNotifier.value.map((sub) {
-      if (sub.id == id) {
+      if (sub.id == id && sub.status == 'pending') {
         final updated = sub.copyWith(
           status: 'rejected',
           rejectionReason: cleanReason,
@@ -1368,6 +1532,7 @@ class AppStorageService {
   // -------------------- FRIENDS --------------------
 
   Future<void> _updateFriendStatus(String id, String status) async {
+    if (cloud != null) return cloud!.friendship(id, status);
     friendsNotifier.value = friendsNotifier.value
         .map((f) => f.id == id ? f.copyWith(status: status) : f)
         .toList();
@@ -1383,10 +1548,10 @@ class AppStorageService {
   Future<void> declineFriendRequest(String id) =>
       _updateFriendStatus(id, 'suggested');
 
-  Future<void> removeFriend(String id) =>
-      _updateFriendStatus(id, 'suggested');
+  Future<void> removeFriend(String id) => _updateFriendStatus(id, 'suggested');
 
   Future<void> acceptFriendRequest(String id) async {
+    if (cloud != null) return cloud!.friendship(id, 'friend');
     FriendProfile? target;
     friendsNotifier.value = friendsNotifier.value.map((f) {
       if (f.id == id) {
@@ -1398,7 +1563,11 @@ class AppStorageService {
     await _saveFriends();
     if (target != null) {
       await NotificationService.instance.showNotification(
-        title: UserProfileData.tr('Teman Baru!', 'New Friend!', 'Réncang Énggal!'),
+        title: UserProfileData.tr(
+          'Teman Baru!',
+          'New Friend!',
+          'Réncang Énggal!',
+        ),
         body: '${target!.name} sekarang terhubung sebagai teman kuliner kamu.',
       );
     }

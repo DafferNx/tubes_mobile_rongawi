@@ -1,15 +1,12 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
-
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
-
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/widgets/route_choices.dart';
@@ -17,7 +14,10 @@ import '../../core/widgets/top_toast.dart';
 import '../../core/widgets/app_image.dart';
 import '../../data/click_tracker.dart';
 import '../../services/app_storage_service.dart';
+import '../../services/rongawi_cloud.dart';
 import 'map_catalog.dart';
+import 'location_fix.dart';
+export 'location_fix.dart';
 import 'destination_picker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
@@ -122,11 +122,56 @@ class _MapsPageState extends State<MapsPage> {
   Future<void> chooseDestination(Restaurant place) async {
     final pin = await Navigator.of(context, rootNavigator: true).push<LatLng>(
       MaterialPageRoute(
-        builder: (_) =>
-            DestinationPicker(place: place, initial: destination ?? origin),
+        builder: (_) => DestinationPicker(
+          name: place.name,
+          address: place.address,
+          pin: destination,
+          hint: UserProfileData.currentUser.isAdmin
+              ? 'Periksa lokasi sebelum menyimpan pin ke katalog.'
+              : 'Titik ini hanya digunakan selama sesi peta ini.',
+          initial: origin,
+        ),
       ),
     );
     if (!mounted || pin == null || target?.mapKey != place.mapKey) return;
+    final cloud = AppStorageService.instance.cloud;
+    if (cloud != null && UserProfileData.currentUser.isAdmin) {
+      final publish = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Konfirmasi lokasi'),
+          content: Text(
+            'Simpan pin ${place.name} di katalog untuk semua pengguna? Pastikan titik sudah sesuai alamat.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hanya sesi ini'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Simpan ke katalog'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || publish == null) return;
+      if (publish) {
+        try {
+          chosenPins.remove(place.mapKey);
+          await cloud.verifyPin(
+            place.name,
+            place.address,
+            pin.latitude,
+            pin.longitude,
+          );
+          if (mounted) message('Pin katalog diperbarui.');
+        } catch (e) {
+          if (mounted) message(cloudError(e));
+        }
+        return;
+      }
+    }
     chosenPins[place.mapKey] = pin;
     readCatalog();
     select(withChosenPin(place));
@@ -145,6 +190,7 @@ class _MapsPageState extends State<MapsPage> {
           catalog.where((r) => r.mapKey == target!.mapKey).firstOrNull ??
           target;
     }
+    AppStorageService.instance.ratingsNotifier.addListener(catalogChanged);
     ClickTracker.version.addListener(catalogChanged);
     submissions.addListener(catalogChanged);
     checkLocationSource();
@@ -199,6 +245,7 @@ class _MapsPageState extends State<MapsPage> {
 
   @override
   void dispose() {
+    AppStorageService.instance.ratingsNotifier.removeListener(catalogChanged);
     ClickTracker.version.removeListener(catalogChanged);
     submissions.removeListener(catalogChanged);
     stopTracking();
@@ -277,7 +324,7 @@ class _MapsPageState extends State<MapsPage> {
       estimates = {};
       estimating = true;
     });
-    estimateTimer = Timer(const Duration(milliseconds: 350), () async {
+    estimateTimer = Timer(const Duration(milliseconds: 140), () async {
       Map<String, Estimate> data;
       try {
         data = await nearbyEstimates(client, start, travel, targets: snapshot);
@@ -333,6 +380,7 @@ class _MapsPageState extends State<MapsPage> {
   }
 
   Future<void> locate() async {
+    if (locating || !widget.active) return;
     final id = ++fix;
     setState(() => locating = true);
     bool current() => mounted && fix == id;
@@ -374,7 +422,21 @@ class _MapsPageState extends State<MapsPage> {
       }
       if (!current()) return;
       final ready = Completer<void>();
+      Timer? settle;
       Position? best;
+      void consider(Position p) {
+        if (!current() || ready.isCompleted || !usableFix(p)) return;
+        if (best == null || p.accuracy <= best!.accuracy) best = p;
+        if (p.accuracy <= 12) {
+          ready.complete();
+        } else {
+          // Give the receiver a short window to improve a usable reading.
+          settle ??= Timer(const Duration(milliseconds: 1200), () {
+            if (!ready.isCompleted) ready.complete();
+          });
+        }
+      }
+
       measuring =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -382,16 +444,26 @@ class _MapsPageState extends State<MapsPage> {
               distanceFilter: 0,
             ),
           ).listen(
-            (p) {
-              if (!current() || !usableFix(p)) return;
-              if (best == null || p.accuracy < best!.accuracy) best = p;
-              if (p.accuracy <= 12 && !ready.isCompleted) ready.complete();
-            },
+            consider,
             onError: (Object e) {
-              if (!ready.isCompleted) ready.completeError(e);
+              if (!ready.isCompleted) ready.complete();
             },
           );
-      await ready.future.timeout(const Duration(seconds: 16), onTimeout: () {});
+      unawaited(
+        Geolocator.getLastKnownPosition()
+            .then((p) {
+              if (p != null && fastFix(p)) consider(p);
+            })
+            .catchError((Object _) {}),
+      );
+      try {
+        await ready.future.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {},
+        );
+      } finally {
+        settle?.cancel();
+      }
       if (!current()) return;
       final p = best;
       if (p == null) {
@@ -1044,7 +1116,8 @@ class _MapsPageState extends State<MapsPage> {
     options: MapOptions(
       initialCenter: destination ?? const LatLng(-6.906, 107.613),
       initialZoom: destination == null ? 13 : 16,
-      initialCameraFit: destination == null && targets.length > 1
+      // Only fit the catalog in overview mode, before the controller attaches.
+      initialCameraFit: target == null && targets.length > 1
           ? CameraFit.coordinates(
               coordinates: targets.values.toList(),
               maxZoom: 17,
@@ -1238,7 +1311,7 @@ class _MapsPageState extends State<MapsPage> {
                                 size: 15,
                               ),
                               Text(
-                                ' ${item.rating}',
+                                ' ${AppStorageService.instance.getEffectiveRating(item.name, item.rating)}',
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11,
@@ -1424,6 +1497,25 @@ class _MapsPageState extends State<MapsPage> {
               ],
             ),
           ),
+          if (!following && destination != null)
+            IconButton(
+              tooltip: 'Sesuaikan titik tujuan',
+              onPressed: () => chooseDestination(place),
+              icon: const Icon(Icons.edit_location_alt_outlined),
+            ),
+          if (!following && chosenPins.containsKey(place.mapKey))
+            IconButton(
+              tooltip: 'Batalkan perubahan pin',
+              onPressed: () {
+                chosenPins.remove(place.mapKey);
+                readCatalog();
+                select(
+                  catalog.where((r) => r.mapKey == place.mapKey).firstOrNull ??
+                      widget.initialRestaurant,
+                );
+              },
+              icon: const Icon(Icons.undo_rounded),
+            ),
         ],
       ),
       const SizedBox(height: 12),
@@ -1521,13 +1613,6 @@ class _MapsPageState extends State<MapsPage> {
               ),
             ],
           ),
-        if (destination != null &&
-            (place.isApproximate || chosenPins.containsKey(place.mapKey)))
-          TextButton.icon(
-            onPressed: () => chooseDestination(place),
-            icon: const Icon(Icons.edit_location_alt_outlined),
-            label: const Text('Sesuaikan titik tujuan'),
-          ),
         Text(
           destination == null
               ? 'Lokasi belum tercatat. Tentukan titik di peta atau cari alamat di Google Maps.'
@@ -1624,12 +1709,4 @@ class _MapsPageState extends State<MapsPage> {
       ),
     );
   }
-}
-
-bool usableFix(Position p) {
-  final age = DateTime.now().difference(p.timestamp);
-  return p.accuracy > 0 &&
-      p.accuracy <= 50 &&
-      age.inSeconds >= -5 &&
-      age.inSeconds <= 20;
 }

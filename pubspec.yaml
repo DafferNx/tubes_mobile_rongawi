@@ -20,6 +20,10 @@ dependencies:
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
   material_ui: any
+  firebase_auth: ^7.2.0
+  firebase_storage: ^14.2.0
+  firebase_messaging: ^17.2.0
+  google_sign_in: ^7.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

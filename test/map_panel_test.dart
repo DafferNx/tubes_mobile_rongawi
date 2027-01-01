@@ -19,6 +19,9 @@ void main() {
       speed: 0,
       speedAccuracy: 0,
     );
+    expect(fastFix(fix(5, 1)), isTrue);
+    expect(fastFix(fix(15, 1)), isFalse);
+    expect(fastFix(fix(5, 7)), isFalse);
     expect(usableFix(fix(5, 1)), isTrue);
     expect(usableFix(fix(5, 60)), isFalse);
     expect(usableFix(fix(100, 0)), isFalse);

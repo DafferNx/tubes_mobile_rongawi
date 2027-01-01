@@ -16,6 +16,7 @@ class MenuDetailPage extends StatelessWidget {
   final String? category;
   final String? spicyLevel;
   final bool isFavorite;
+  final String restaurantName;
 
   const MenuDetailPage({
     super.key,
@@ -28,9 +29,10 @@ class MenuDetailPage extends StatelessWidget {
     this.category,
     this.spicyLevel,
     this.isFavorite = false,
+    this.restaurantName = '',
   });
 
-  String get _ratingKey => 'menu:$name';
+  String get _ratingKey => 'menu:$restaurantName:$name';
 
   void _openFullscreenImage(BuildContext context) {
     FullscreenImageViewer.open(
@@ -215,30 +217,22 @@ class MenuDetailPage extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            name,
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              color: textColor,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          price,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.orange,
-                          ),
-                        ),
-                      ],
+                    Text(
+                      name,
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      price,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.orange,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     // Badge informasi dinamis sesuai data menu
@@ -286,12 +280,16 @@ class MenuDetailPage extends StatelessWidget {
                           AppStorageService.instance.ratingsNotifier,
                       builder: (context, _, _) {
                         final storage = AppStorageService.instance;
-                        const baseMenuRating = 4.7;
+                        const baseMenuRating = 0.0;
                         final effectiveRating = storage.getEffectiveRating(
                           _ratingKey,
                           baseMenuRating,
+                          baseWeight: 0,
                         );
-                        final ratingCount = storage.getRatingCount(_ratingKey);
+                        final ratingCount = storage.getRatingCount(
+                          _ratingKey,
+                          baseCount: 0,
+                        );
                         final userRecord = storage.getUserRatingRecord(
                           _ratingKey,
                         );
@@ -332,7 +330,11 @@ class MenuDetailPage extends StatelessWidget {
                                       ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        effectiveRating.toStringAsFixed(1),
+                                        ratingCount == 0
+                                            ? '–'
+                                            : effectiveRating.toStringAsFixed(
+                                                1,
+                                              ),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: textColor,
@@ -444,12 +446,26 @@ class MenuDetailPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              '"Menu favorit dan banyak dipesan karena rasanya yang pas di lidah."',
-                              style: TextStyle(
-                                fontStyle: FontStyle.italic,
-                                color: textColor,
-                              ),
+                            child: ValueListenableBuilder<List<RatingRecord>>(
+                              valueListenable:
+                                  AppStorageService.instance.ratingsNotifier,
+                              builder: (_, _, _) {
+                                final notes = AppStorageService.instance
+                                    .getRatingsFor(_ratingKey)
+                                    .where((r) => r.note.trim().isNotEmpty);
+                                return Text(
+                                  notes.isEmpty
+                                      ? 'Belum ada catatan.'
+                                      : notes
+                                            .take(3)
+                                            .map(
+                                              (r) =>
+                                                  '${r.userName} • ${r.note}',
+                                            )
+                                            .join('\n'),
+                                  style: TextStyle(color: textColor),
+                                );
+                              },
                             ),
                           ),
                         ],

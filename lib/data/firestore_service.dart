@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'click_tracker.dart';
+import '../services/rongawi_cloud.dart';
 import 'dummy_restaurants.dart';
 
 /// Service Cloud Firestore untuk Bagian Orang 1:
@@ -10,7 +11,7 @@ import 'dummy_restaurants.dart';
 class FirestoreService {
   FirestoreService._();
 
-  static final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static final FirebaseFirestore _db = FirebaseFirestore.instanceFor(app:RongawiCloud.app);
 
   static CollectionReference<Map<String, dynamic>> get _restaurantsRef =>
       _db.collection('restaurants');
@@ -78,6 +79,11 @@ class FirestoreService {
           data['latitude'] = point.latitude;
           data['longitude'] = point.longitude;
           if (data['location'] is GeoPoint) data.remove('location');
+        }
+        if(data['approximate']==true){
+          // Keep the catalog's explicit warning for unverified legacy pins.
+          data.remove('latitude');
+          data.remove('longitude');
         }
         return Restaurant.fromJson(data);
       }).toList();

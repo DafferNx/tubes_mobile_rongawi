@@ -6,6 +6,7 @@ import '../../features/profile/edit_profile_page.dart';
 import '../../features/restaurant/restaurant_detail_page.dart';
 import '../../services/app_storage_service.dart';
 import 'app_image.dart';
+import 'favorite_action.dart';
 import 'star_rating_widget.dart';
 
 class FoodCard extends StatelessWidget {
@@ -177,7 +178,7 @@ class FoodCard extends StatelessWidget {
                     );
                     return GestureDetector(
                       onTap: () {
-                        AppStorageService.instance.toggleFavorite(item.name);
+                        changeFavorite(context, item.name);
                       },
                       child: CircleAvatar(
                         radius: 14,

@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/category_chip.dart';
+import '../../core/widgets/app_image.dart';
+import '../../core/widgets/favorite_action.dart';
+import '../../services/app_storage_service.dart';
 import '../../data/click_tracker.dart';
 import '../../data/dummy_restaurants.dart';
 import '../profile/edit_profile_page.dart';
@@ -44,23 +47,37 @@ class SearchPageState extends State<SearchPage> {
   }
 
   List<Restaurant> getFilteredRestaurants() {
-    final query = searchController.text.toLowerCase();
+    final query = searchController.text.trim().toLowerCase();
 
     return ClickTracker.restaurants.where((item) {
-      final cocokNama = item.name.toLowerCase().contains(query);
+      final cocokNama = [
+        item.name,
+        item.category,
+        item.address,
+        item.location,
+      ].any((v) => v.toLowerCase().contains(query));
       final cocokKategori =
           selectedCategory == 'Semua' || item.category == selectedCategory;
       final cocokLokasi =
           selectedLocation == 'Semua Lokasi' ||
           item.location == selectedLocation;
-      final cocokRating = item.rating >= selectedRating;
-
-      final prices = RegExp(r'\d+')
-          .allMatches(item.priceRange)
-          .map((m) => double.parse(m[0]!) * 1000)
-          .toList();
+      final cocokRating =
+          AppStorageService.instance.getEffectiveRating(
+            item.name,
+            item.rating,
+          ) >=
+          selectedRating;
+      final prices =
+          RegExp(r'[0-9]+(?:[.,][0-9]{3})*')
+              .allMatches(item.priceRange)
+              .map((m) => double.parse(m[0]!.replaceAll(RegExp(r'[.,]'), '')))
+              .map((v) => v < 1000 ? v * 1000 : v)
+              .toList()
+            ..sort();
       final cocokHarga =
-          prices.length < 2 ||
+          prices.isEmpty ||
+          (selectedPriceRange.start == 10000 &&
+              selectedPriceRange.end == 100000) ||
           (prices.first <= selectedPriceRange.end &&
               prices.last >= selectedPriceRange.start);
       return cocokNama &&
@@ -123,7 +140,6 @@ class SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasilPencarian = getFilteredRestaurants();
     final bisaKembali = Navigator.canPop(context);
     final isDark = UserProfileData.isDarkMode;
     final bgColor = isDark ? const Color(0xFF121212) : Colors.white;
@@ -131,286 +147,294 @@ class SearchPageState extends State<SearchPage> {
     final chipBg = isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade100;
     final borderColor = isDark ? Colors.grey.shade800 : Colors.grey.shade300;
 
-    return ValueListenableBuilder<int>(
-      valueListenable: ClickTracker.version,
-      builder: (context, _, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        ClickTracker.version,
+        AppStorageService.instance.ratingsNotifier,
+      ]),
+      builder: (context, _) {
+        final hasilPencarian = getFilteredRestaurants();
         final recommendedCategories = ClickTracker.getRecommendedCategories();
 
         return Scaffold(
-      backgroundColor: bgColor,
-      body: SafeArea(
-        bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 105.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. Baris Search Bar Atas (Sesuai Referensi Desain Layar Kanan)
-              Row(
+          backgroundColor: bgColor,
+          body: SafeArea(
+            bottom: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 105.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (bisaKembali) ...[
-                    GestureDetector(
-                      onTap: () => Navigator.pop(context),
-                      child: CircleAvatar(
-                        radius: 20,
-                        backgroundColor: chipBg,
-                        child: Icon(Icons.chevron_left, color: textColor),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: chipBg,
-                        borderRadius: BorderRadius.circular(24),
-                        border: isDark ? Border.all(color: borderColor) : null,
-                      ),
-                      child: TextField(
-                        controller: searchController,
-                        style: TextStyle(color: textColor, fontSize: 13),
-                        onChanged: (value) {
-                          setState(() {});
-                        },
-                        decoration: InputDecoration(
-                          hintText: UserProfileData.tr(
-                            'Cari kuliner Bandung...',
-                            'Search Bandung culinary...',
-                            'Milari kuliner Bandung...',
+                  // 1. Baris Search Bar Atas (Sesuai Referensi Desain Layar Kanan)
+                  Row(
+                    children: [
+                      if (bisaKembali) ...[
+                        GestureDetector(
+                          onTap: () => Navigator.pop(context),
+                          child: CircleAvatar(
+                            radius: 20,
+                            backgroundColor: chipBg,
+                            child: Icon(Icons.chevron_left, color: textColor),
                           ),
-                          hintStyle: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 13,
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Container(
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: chipBg,
+                            borderRadius: BorderRadius.circular(24),
+                            border: isDark
+                                ? Border.all(color: borderColor)
+                                : null,
                           ),
-                          prefixIcon: Icon(
-                            Icons.search,
-                            color: isDark ? Colors.grey : Colors.black54,
+                          child: TextField(
+                            controller: searchController,
+                            style: TextStyle(color: textColor, fontSize: 13),
+                            onChanged: (value) {
+                              setState(() {});
+                            },
+                            decoration: InputDecoration(
+                              hintText: UserProfileData.tr(
+                                'Cari kuliner Bandung...',
+                                'Search Bandung culinary...',
+                                'Milari kuliner Bandung...',
+                              ),
+                              hintStyle: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 13,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.search,
+                                color: isDark ? Colors.grey : Colors.black54,
+                                size: 20,
+                              ),
+                              suffixIcon: searchController.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(
+                                        Icons.close,
+                                        size: 18,
+                                        color: Colors.grey,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          searchController.clear();
+                                        });
+                                      },
+                                    )
+                                  : null,
+                              border: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 11,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: bukaFilter,
+                        child: CircleAvatar(
+                          radius: 20,
+                          backgroundColor: isDark
+                              ? Colors.orange.withValues(alpha: 0.15)
+                              : Colors.orange.shade50,
+                          child: const Icon(
+                            Icons.tune,
+                            color: Colors.orange,
                             size: 20,
                           ),
-                          suffixIcon: searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(
-                                    Icons.close,
-                                    size: 18,
-                                    color: Colors.grey,
-                                  ),
-                                  onPressed: () {
-                                    setState(() {
-                                      searchController.clear();
-                                    });
-                                  },
-                                )
-                              : null,
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+
+                  // 2. Section Kategori (Wrap Chip Bergambar - Sesuai "Category" di Referensi)
+                  Text(
+                    UserProfileData.tr('Kategori', 'Categories', 'Kategori'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: recommendedCategories.map((kategori) {
+                      return CategoryChip(
+                        label: kategori,
+                        isSelected: selectedCategory == kategori,
+                        onTap: () {
+                          ClickTracker.recordCategoryClick(kategori);
+                          setState(() {
+                            selectedCategory = kategori;
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 22),
+
+                  // 3. Section Pencarian Populer (Sesuai "Top Searches" di Referensi)
+                  Text(
+                    UserProfileData.tr(
+                      'Pencarian Populer',
+                      'Top Searches',
+                      'Pilarian Populér',
+                    ),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: topSearches.map((kata) {
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            searchController.text = kata;
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    onTap: bukaFilter,
-                    child: CircleAvatar(
-                      radius: 20,
-                      backgroundColor: isDark
-                          ? Colors.orange.withValues(alpha: 0.15)
-                          : Colors.orange.shade50,
-                      child: const Icon(
-                        Icons.tune,
-                        color: Colors.orange,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 22),
-
-              // 2. Section Kategori (Wrap Chip Bergambar - Sesuai "Category" di Referensi)
-              Text(
-                UserProfileData.tr('Kategori', 'Categories', 'Kategori'),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: textColor,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: recommendedCategories.map((kategori) {
-                  return CategoryChip(
-                    label: kategori,
-                    isSelected: selectedCategory == kategori,
-                    onTap: () {
-                      ClickTracker.recordCategoryClick(kategori);
-                      setState(() {
-                        selectedCategory = kategori;
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 22),
-
-              // 3. Section Pencarian Populer (Sesuai "Top Searches" di Referensi)
-              Text(
-                UserProfileData.tr(
-                  'Pencarian Populer',
-                  'Top Searches',
-                  'Pilarian Populér',
-                ),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: textColor,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: topSearches.map((kata) {
-                  return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        searchController.text = kata;
-                      });
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: chipBg,
-                        borderRadius: BorderRadius.circular(20),
-                        border: isDark ? Border.all(color: borderColor) : null,
-                      ),
-                      child: Text(
-                        kata,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: textColor,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 24),
-
-              // 4. Header Hasil Pencarian (Tombol Reset tampil hanya jika ada pencarian/filter aktif)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${UserProfileData.tr('Hasil Pencarian', 'Search Results', 'Hasil Pilarian')} (${hasilPencarian.length})',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                        color: textColor,
-                      ),
-                    ),
-                  ),
-                  if (searchController.text.isNotEmpty ||
-                      selectedCategory != 'Semua' ||
-                      selectedLocation != 'Semua Lokasi' ||
-                      selectedRating > 0.0 ||
-                      selectedPriceRange.start > 10000 ||
-                      selectedPriceRange.end < 100000) ...[
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: resetPencarian,
-                      child: const Text(
-                        'Reset',
-                        style: TextStyle(
-                          color: Colors.orange,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              // 5. Grid Hasil Pencarian atau Empty State (Sesuai Referensi)
-              if (hasilPencarian.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40.0),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.orange.withValues(alpha: 0.15)
-                                : Colors.orange.shade50,
-                            borderRadius: BorderRadius.circular(16),
+                            color: chipBg,
+                            borderRadius: BorderRadius.circular(20),
+                            border: isDark
+                                ? Border.all(color: borderColor)
+                                : null,
                           ),
-                          child: const Icon(
-                            Icons.search_off,
-                            size: 40,
-                            color: Colors.orange,
+                          child: Text(
+                            kata,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textColor,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          UserProfileData.tr(
-                            'Kuliner tidak ditemukan',
-                            'No culinary spots found',
-                            'Kuliner teu kapanggih',
-                          ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 24),
+
+                  // 4. Header Hasil Pencarian (Tombol Reset tampil hanya jika ada pencarian/filter aktif)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${UserProfileData.tr('Hasil Pencarian', 'Search Results', 'Hasil Pilarian')} (${hasilPencarian.length})',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 16,
                             color: textColor,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          UserProfileData.tr(
-                            'Coba gunakan kata kunci atau filter lain.',
-                            'Try using different keywords or filters.',
-                            'Cobi nganggo kecap konci atanapi saringan sanés.',
-                          ),
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 13,
+                      ),
+                      if (searchController.text.isNotEmpty ||
+                          selectedCategory != 'Semua' ||
+                          selectedLocation != 'Semua Lokasi' ||
+                          selectedRating > 0.0 ||
+                          selectedPriceRange.start > 10000 ||
+                          selectedPriceRange.end < 100000) ...[
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: resetPencarian,
+                          child: const Text(
+                            'Reset',
+                            style: TextStyle(
+                              color: Colors.orange,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                )
-              else
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: hasilPencarian.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    return _buildSearchResultCard(
-                      item: hasilPencarian[index],
-                      isDark: isDark,
-                      textColor: textColor,
-                      borderColor: borderColor,
-                    );
-                  },
-                ),
-            ],
+                  const SizedBox(height: 12),
+
+                  // 5. Grid Hasil Pencarian atau Empty State (Sesuai Referensi)
+                  if (hasilPencarian.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40.0),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.orange.withValues(alpha: 0.15)
+                                    : Colors.orange.shade50,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: const Icon(
+                                Icons.search_off,
+                                size: 40,
+                                color: Colors.orange,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              UserProfileData.tr(
+                                'Kuliner tidak ditemukan',
+                                'No culinary spots found',
+                                'Kuliner teu kapanggih',
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                                color: textColor,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              UserProfileData.tr(
+                                'Coba gunakan kata kunci atau filter lain.',
+                                'Try using different keywords or filters.',
+                                'Cobi nganggo kecap konci atanapi saringan sanés.',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: hasilPencarian.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        return _buildSearchResultCard(
+                          item: hasilPencarian[index],
+                          isDark: isDark,
+                          textColor: textColor,
+                          borderColor: borderColor,
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
         );
       },
     );
@@ -445,25 +469,11 @@ class SearchPageState extends State<SearchPage> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
-              child: Image.asset(
-                item.imageUrl,
+              child: AppImage(
+                path: item.imageUrl,
                 width: 88,
                 height: 88,
                 fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
-                    width: 88,
-                    height: 88,
-                    color: isDark
-                        ? Colors.orange.withValues(alpha: 0.15)
-                        : Colors.orange.shade50,
-                    child: const Icon(
-                      Icons.fastfood,
-                      color: Colors.orange,
-                      size: 32,
-                    ),
-                  );
-                },
               ),
             ),
             const SizedBox(width: 12),
@@ -491,7 +501,7 @@ class SearchPageState extends State<SearchPage> {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        '${item.rating}',
+                        '${AppStorageService.instance.getEffectiveRating(item.name, item.rating)}',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
@@ -553,7 +563,20 @@ class SearchPageState extends State<SearchPage> {
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right, color: Colors.grey),
+            ValueListenableBuilder(
+              valueListenable: AppStorageService.instance.favoritesNotifier,
+              builder: (context, _, _) {
+                final saved = AppStorageService.instance.isFavorite(item.name);
+                return IconButton(
+                  tooltip: saved ? 'Hapus dari favorit' : 'Simpan ke favorit',
+                  icon: Icon(
+                    saved ? Icons.favorite : Icons.favorite_border,
+                    color: Colors.orange,
+                  ),
+                  onPressed: () => changeFavorite(context, item.name),
+                );
+              },
+            ),
           ],
         ),
       ),

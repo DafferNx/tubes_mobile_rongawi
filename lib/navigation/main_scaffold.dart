@@ -77,6 +77,7 @@ class _MainScaffoldState extends State<MainScaffold> {
     _mapActive.dispose();
     super.dispose();
   }
+
   Restaurant? _mapDestination;
   final _searchKey = GlobalKey<SearchPageState>();
 
@@ -173,8 +174,16 @@ class _MainScaffoldState extends State<MainScaffold> {
                     }
                     return NavigatorPopHandler<Object?>(
                       enabled: _selectedIndex == index,
-                      onPopWithResult: (result) =>
-                          _navigatorKeys[index].currentState!.pop(result),
+                      // A refused pop on the shell is reported to every mounted tab.
+                      onPopWithResult: (_) {
+                        if (!mounted ||
+                            index != _selectedIndex ||
+                            ModalRoute.of(context)?.isCurrent != true) {
+                          return;
+                        }
+                        final tab = _navigatorKeys[index].currentState;
+                        if (tab != null && tab.canPop()) tab.maybePop();
+                      },
                       child: Navigator(
                         key: _navigatorKeys[index],
                         onGenerateRoute: (_) => MaterialPageRoute<void>(

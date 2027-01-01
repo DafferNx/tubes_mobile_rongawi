@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function mine(id) { return signed() && request.auth.uid == id; }
+    function googleOwner(email) {
+      return signed() && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true && request.auth.token.email.lower() == email;
+    }
+    function admin() { return signed() && (exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      || (request.auth.token.firebase.sign_in_provider == 'google.com' && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())))); }
+    match /adminInvites/{email} { allow get: if googleOwner(email); }
+    function text(v,n) { return v is string && v.size() > 0 && v.size() <= n; }
+    function writer(d) { return mine(d.uid) && text(d.author, 120) && d.createdAt == request.time; }
+    function post(id) { return text(id,80) && exists(/databases/$(database)/documents/forum/$(id)); }
+    match /admins/{id} { allow get: if mine(id); }
+    match /users/{id} {
+      allow get, delete: if mine(id);
+      allow create, update: if mine(id) && request.resource.data.keys().hasOnly(['fullName','phone','bio','location','favoriteCategory','avatarUrl'])
+        && text(request.resource.data.fullName,120);
+      match /favorites/{key} {
+        allow read, delete: if mine(id);
+        allow create, update: if mine(id) && request.resource.data.userId == id
+          && text(request.resource.data.restaurantName,200);
+      }
+      match /devices/{key} {
+        allow read, delete: if mine(id);
+        allow create, update: if mine(id) && request.resource.data.keys().hasOnly(['token']) && text(request.resource.data.token,2000);
+      }
+      match /notifications/{key} {
+        allow read, delete: if mine(id);
+        allow create: if admin() && request.resource.data.ownerId==id
+          && request.resource.data.submissionId==key && request.resource.data.createdAt==request.time
+          && request.resource.data.status in ['approved','rejected']
+          && text(request.resource.data.title,100) && text(request.resource.data.body,500)
+          && get(/databases/$(database)/documents/submissions/$(key)).data.status=='pending'
+          && getAfter(/databases/$(database)/documents/submissions/$(key)).data.ownerId==id
+          && getAfter(/databases/$(database)/documents/submissions/$(key)).data.status==request.resource.data.status;
+      }
+    }
+    match /members/{id} {
+      allow read: if signed();
+      allow delete: if mine(id);
+      allow create,update: if mine(id) && request.resource.data.keys().hasOnly(['name','category'])
+        && text(request.resource.data.name,120) && text(request.resource.data.category,120);
+    }
+    match /friendships/{id} {
+      function participant(){ return signed() && request.auth.uid in resource.data.participants; }
+      function valid(d){
+        return d.keys().hasOnly(['participants','sender','status']) && d.participants is list
+          && d.participants.size()==2 && d.participants[0]<d.participants[1]
+          && id==d.participants[0]+'_'+d.participants[1] && d.sender in d.participants
+          && exists(/databases/$(database)/documents/members/$(d.participants[0]))
+          && exists(/databases/$(database)/documents/members/$(d.participants[1]));
+      }
+      allow read,delete: if participant();
+      allow create: if mine(request.resource.data.sender) && request.resource.data.status=='pending'
+        && valid(request.resource.data);
+      allow update: if participant() && resource.data.sender!=request.auth.uid
+        && resource.data.status=='pending' && request.resource.data.status=='friend'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+    match /restaurants/{id} {
+      allow read: if true;
+      allow create, update: if admin() && text(request.resource.data.name,200)
+        && request.resource.data.coordinates is latlng;
+    }
+    match /submissions/{id} {
+      allow delete: if mine(resource.data.ownerId);
+      allow read: if admin() || mine(resource.data.ownerId);
+      allow create: if mine(request.resource.data.ownerId) && request.resource.data.id==id
+        && request.resource.data.submittedByEmail == request.auth.token.email
+        && text(request.resource.data.name,200) && text(request.resource.data.address,500)
+        && request.resource.data.mapsUrl is string && request.resource.data.imagePath is string
+        && request.resource.data.category is string && request.resource.data.location is string
+        && (request.resource.data.status=='pending' || (admin() && request.resource.data.status=='approved'));
+      allow update: if admin() && resource.data.status=='pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mapsUrl','status','rejectionReason'])
+        && (request.resource.data.status=='pending' ||
+            (request.resource.data.status=='rejected' && text(request.resource.data.rejectionReason,1000)) ||
+            (request.resource.data.status=='approved' && getAfter(/databases/$(database)/documents/restaurants/$(id)).data.name==resource.data.name));
+    }
+    match /forum/{id} {
+      allow delete: if mine(resource.data.uid);
+      allow read: if signed();
+      allow create: if writer(request.resource.data) && text(request.resource.data.text,1000)
+        && (request.resource.data.rating==null || (request.resource.data.rating is int && request.resource.data.rating in [1,2,3,4,5]))
+        && (request.resource.data.restaurant==null || text(request.resource.data.restaurant,200))
+        && (request.resource.data.placeKey==null || request.resource.data.placeKey is string);
+    }
+    match /comments/{id} {
+      allow delete: if mine(resource.data.uid);
+      allow read: if signed();
+      allow create: if writer(request.resource.data) && text(request.resource.data.text,500) && post(request.resource.data.postId);
+    }
+    match /votes/{id} {
+      allow read: if signed();
+      allow create, update: if mine(request.resource.data.uid) && post(request.resource.data.postId)
+        && id==request.resource.data.postId+'_'+request.auth.uid && request.resource.data.value is int && request.resource.data.value in [-1,1];
+      allow delete: if mine(resource.data.uid);
+    }
+    match /reviews/{id} {
+      allow delete: if mine(resource.data.userId);
+      allow read: if signed();
+      allow create, update: if mine(request.resource.data.userId) && id.matches(request.auth.uid+'_.*')
+        && text(request.resource.data.targetKey,300) && request.resource.data.rating is number
+        && request.resource.data.rating>=1 && request.resource.data.rating<=5
+        && request.resource.data.userName is string && request.resource.data.note is string
+        && request.resource.data.updatedAt is string;
+    }
+    match /{list}/{id} {
+      allow read: if list in ['trending','category_clicks'];
+      allow create,update: if list in ['trending','category_clicks']
+        && request.resource.data.keys().hasOnly(['click_count','last_clicked_at','category','restaurant_name'])
+        && text(request.resource.data.category,120)
+        && (list=='category_clicks' || (text(request.resource.data.restaurant_name,200)
+          && text(request.resource.data.last_clicked_at,60)))
+        && request.resource.data.click_count is int
+        && request.resource.data.click_count == (resource==null ? 1 : resource.data.click_count+1);
+    }
+  }
+}

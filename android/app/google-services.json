@@ -12,7 +12,20 @@
           "package_name": "com.example.tubes_mobile_rongawi"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "709521228862-19k3nnuioeij1etl4vtp9dilu0io3okv.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.tubes_mobile_rongawi",
+            "certificate_hash": "da9572d03d81d353ddb8e3db78a87ed8addaa795"
+          }
+        },
+        {
+          "client_id": "709521228862-clffd4ci37djf1pkgvalgemk1p3lpdd9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAboVtMXopEy_vjDRyksS3v1kcQgD9By0M"
@@ -20,7 +33,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "709521228862-clffd4ci37djf1pkgvalgemk1p3lpdd9.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "709521228862-pebhet8kl7b4nom6h8psp5vc2a6sl94d.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.tubesMobileRongawi"
+              }
+            }
+          ]
         }
       }
     }

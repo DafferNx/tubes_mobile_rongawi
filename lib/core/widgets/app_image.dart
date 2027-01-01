@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,11 +33,7 @@ class AppImage extends StatelessWidget {
       height: height,
       color: Colors.orange.withValues(alpha: 0.12),
       child: Center(
-        child: Icon(
-          fallbackIcon,
-          size: fallbackIconSize,
-          color: Colors.orange,
-        ),
+        child: Icon(fallbackIcon, size: fallbackIconSize, color: Colors.orange),
       ),
     );
   }
@@ -48,9 +45,41 @@ class AppImage extends StatelessWidget {
       return _buildFallback();
     }
 
+    if (trimmed.startsWith('data:image/')) {
+      try {
+        return Image.memory(
+          base64Decode(trimmed.split(',').last),
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, _, _) => _buildFallback(),
+        );
+      } on FormatException {
+        return _buildFallback();
+      }
+    }
+
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      // Storage Emulator returns a URL relative to the device that uploaded it.
+      // Android Virtual Device and USB reverse use different loopback hosts.
+      final uri = Uri.tryParse(trimmed);
+      final local =
+          kDebugMode &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          uri != null &&
+          uri.port == 9199 &&
+          const {'127.0.0.1', 'localhost', '10.0.2.2'}.contains(uri.host);
       return Image.network(
-        trimmed,
+        local
+            ? uri
+                  .replace(
+                    host: const bool.fromEnvironment('FIREBASE_USB')
+                        ? '127.0.0.1'
+                        : '10.0.2.2',
+                  )
+                  .toString()
+            : trimmed,
         width: width,
         height: height,
         fit: fit,

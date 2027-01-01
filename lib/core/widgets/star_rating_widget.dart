@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../data/firestore_service.dart';
 import '../../features/profile/edit_profile_page.dart';
 import '../../services/app_storage_service.dart';
 import 'top_toast.dart';
@@ -82,8 +81,7 @@ Future<double?> showRatingBottomSheet(
 }) async {
   final storage = AppStorageService.instance;
   final existing = storage.getUserRatingRecord(targetKey);
-  int selectedStars =
-      initialStars ?? existing?.rating.round().clamp(1, 5) ?? 0;
+  int selectedStars = initialStars ?? existing?.rating.round().clamp(1, 5) ?? 0;
   final noteController = TextEditingController(text: existing?.note ?? '');
 
   final result = await showModalBottomSheet<double>(
@@ -196,27 +194,25 @@ Future<double?> showRatingBottomSheet(
                       onPressed: selectedStars == 0
                           ? null
                           : () async {
-                              final newAvg = await storage.submitRating(
-                                targetKey: targetKey,
-                                rating: selectedStars.toDouble(),
-                                note: noteController.text,
-                                baseRating: baseRating,
-                              );
-                              if (isRestaurant) {
-                                final uid = UserProfileData.currentUser.isLoggedIn
-                                    ? UserProfileData.currentUser.email
-                                    : 'guest';
-                                // Sinkronisasi opsional ke Firestore
-                                FirestoreService.saveRestaurantRating(
-                                  restaurantName: targetKey,
-                                  userId: uid,
+                              try {
+                                final newAvg = await storage.submitRating(
+                                  targetKey: targetKey,
                                   rating: selectedStars.toDouble(),
-                                  newAverageRating: newAvg,
-                                  note: noteController.text.trim(),
+                                  note: noteController.text,
+                                  baseRating: baseRating,
                                 );
-                              }
-                              if (sheetContext.mounted) {
-                                Navigator.of(sheetContext).pop(newAvg);
+                                if (sheetContext.mounted) {
+                                  Navigator.of(sheetContext).pop(newAvg);
+                                }
+                              } catch (_) {
+                                if (sheetContext.mounted) {
+                                  showTopToast(
+                                    sheetContext,
+                                    'Rating gagal disimpan. Coba lagi.',
+                                    icon: Icons.error_outline,
+                                    backgroundColor: Colors.red,
+                                  );
+                                }
                               }
                             },
                       style: ElevatedButton.styleFrom(

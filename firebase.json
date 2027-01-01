@@ -1,1 +1,52 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"tubes-mobile-rongawi","appId":"1:709521228862:android:8044ee43a6d113f1fa7d6f","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"tubes-mobile-rongawi","configurations":{"android":"1:709521228862:android:8044ee43a6d113f1fa7d6f","ios":"1:709521228862:ios:7ee83f71e026dde8fa7d6f","macos":"1:709521228862:ios:7ee83f71e026dde8fa7d6f","web":"1:709521228862:web:38139f8aa44d793ffa7d6f","windows":"1:709521228862:web:62132cc8708529c6fa7d6f"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "tubes-mobile-rongawi",
+          "appId": "1:709521228862:android:8044ee43a6d113f1fa7d6f",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "tubes-mobile-rongawi",
+          "configurations": {
+            "android": "1:709521228862:android:8044ee43a6d113f1fa7d6f",
+            "ios": "1:709521228862:ios:7ee83f71e026dde8fa7d6f",
+            "macos": "1:709521228862:ios:7ee83f71e026dde8fa7d6f",
+            "web": "1:709521228862:web:38139f8aa44d793ffa7d6f",
+            "windows": "1:709521228862:web:62132cc8708529c6fa7d6f"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "functions": {
+    "source": "functions",
+    "runtime": "nodejs22"
+  },
+  "emulators": {
+    "auth": {
+      "port": 9099
+    },
+    "firestore": {
+      "port": 8080
+    },
+    "storage": {
+      "port": 9199
+    },
+    "functions": {
+      "port": 5001
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}
