@@ -84,7 +84,7 @@ class ClickTracker {
     _isSyncStarted = true;
 
     try {
-      await FirestoreService.seedInitialDataIfEmpty();
+      // Catalog seeding is an administrator operation.
       _isFirebaseReady = true;
 
       _restaurantsSub = FirestoreService.getRestaurantsStream().listen((items) {

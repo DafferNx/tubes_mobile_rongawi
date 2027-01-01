@@ -4,7 +4,9 @@ import '../../core/widgets/app_image.dart';
 import '../../core/widgets/route_choices.dart';
 import '../../data/dummy_restaurants.dart';
 import '../../navigation/main_scaffold.dart';
-import '../community/demo_pages.dart';
+import '../../services/app_storage_service.dart';
+import '../../core/widgets/favorite_action.dart';
+import '../profile/edit_profile_page.dart';
 
 class LocationDetailPage extends StatelessWidget {
   final Restaurant? restaurant;
@@ -37,7 +39,12 @@ class LocationDetailPage extends StatelessWidget {
               Text('${item.category} • '),
               const Icon(Icons.star_rounded, color: Colors.amber, size: 18),
               const SizedBox(width: 2),
-              Text('${item.rating}'),
+              ValueListenableBuilder<List<RatingRecord>>(
+                valueListenable: AppStorageService.instance.ratingsNotifier,
+                builder: (_, _, _) => Text(
+                  '${AppStorageService.instance.getEffectiveRating(item.name, item.rating)}',
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -69,13 +76,27 @@ class LocationDetailPage extends StatelessWidget {
             restaurant: item,
             onRoute: onRoute ?? () => MainScaffold.showRoute(context, item),
           ),
-          OutlinedButton.icon(
-            onPressed: () => showSuccess(
-              context,
-              '${item.name} berhasil ditambahkan ke favorit.',
-            ),
-            icon: const Icon(Icons.favorite_border),
-            label: const Text('Simpan ke favorit'),
+          ValueListenableBuilder<List<FavoriteRecord>>(
+            valueListenable: AppStorageService.instance.favoritesNotifier,
+            builder: (context, _, _) {
+              final saved = AppStorageService.instance.isFavorite(item.name);
+              return OutlinedButton.icon(
+                onPressed: () =>
+                    changeFavorite(context, item.name, feedback: true),
+                icon: Icon(saved ? Icons.favorite : Icons.favorite_border),
+                label: Text(
+                  saved
+                      ? UserProfileData.tr(
+                          'Hapus dari favorit',
+                          'Remove from favorites',
+                        )
+                      : UserProfileData.tr(
+                          'Simpan ke favorit',
+                          'Save to favorites',
+                        ),
+                ),
+              );
+            },
           ),
         ],
       ),

@@ -15,6 +15,12 @@ LatLng? validPoint(double? lat, double? lon) {
   return LatLng(lat, lon);
 }
 
+String mapsLink(LatLng point) => Uri.https('www.google.com', '/maps/search/', {
+  'api': '1',
+  'query':
+      '${point.latitude.toStringAsFixed(6)},${point.longitude.toStringAsFixed(6)}',
+}).toString();
+
 // @lat,lon in Google Maps URLs describes the camera, not the destination.
 LatLng? pointFromLink(String value) {
   final text = value.trim();

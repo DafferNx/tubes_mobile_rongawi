@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/app_storage_service.dart';
+import '../../core/widgets/favorite_action.dart';
+import '../../core/widgets/app_image.dart';
+import '../../data/click_tracker.dart';
 import '../profile/edit_profile_page.dart';
 import '../restaurant/restaurant_detail_page.dart';
 
@@ -25,9 +28,13 @@ class FavoritesPage extends StatelessWidget {
           style: TextStyle(color: textColor, fontWeight: FontWeight.bold),
         ),
       ),
-      body: ValueListenableBuilder<List<FavoriteRecord>>(
-        valueListenable: AppStorageService.instance.favoritesNotifier,
-        builder: (context, _, _) {
+      body: ListenableBuilder(
+        listenable: Listenable.merge([
+          AppStorageService.instance.favoritesNotifier,
+          ClickTracker.version,
+          AppStorageService.instance.ratingsNotifier,
+        ]),
+        builder: (context, _) {
           final favoritePlaces = AppStorageService.instance
               .getFavoriteRestaurants();
 
@@ -47,8 +54,12 @@ class FavoritesPage extends StatelessWidget {
               ),
               Text(
                 UserProfileData.tr(
-                  'Koleksi tempat makan favorit kamu di Bandung.',
-                  'Your collection of favorite dining spots in Bandung.',
+                  UserProfileData.currentUser.isLoggedIn
+                      ? 'Koleksi tempat makan favorit kamu di Bandung.'
+                      : 'Favorit tamu tersimpan di perangkat ini, terpisah dari akun.',
+                  UserProfileData.currentUser.isLoggedIn
+                      ? 'Your collection of favorite dining spots in Bandung.'
+                      : 'Guest favorites are stored on this device separately from your account.',
                 ),
                 style: const TextStyle(color: Colors.grey),
               ),
@@ -96,13 +107,12 @@ class FavoritesPage extends StatelessWidget {
                     color: cardColor,
                     child: ListTile(
                       contentPadding: const EdgeInsets.all(16),
-                      leading: CircleAvatar(
-                        backgroundColor: isDark
-                            ? Colors.orange.withValues(alpha: 0.16)
-                            : const Color(0xFFFFF2E6),
-                        child: const Icon(
-                          Icons.restaurant,
-                          color: Colors.orange,
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: AppImage(
+                          path: item.imageUrl,
+                          width: 48,
+                          height: 48,
                         ),
                       ),
                       title: Text(
@@ -114,16 +124,23 @@ class FavoritesPage extends StatelessWidget {
                         children: [
                           Text('${item.category} • ${item.location}'),
                           Row(
-                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text('${item.priceRange} • '),
+                              Flexible(
+                                child: Text(
+                                  '${item.priceRange} • ',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                               const Icon(
                                 Icons.star_rounded,
                                 color: Colors.amber,
                                 size: 16,
                               ),
                               const SizedBox(width: 2),
-                              Text('${item.rating}'),
+                              Text(
+                                '${AppStorageService.instance.getEffectiveRating(item.name, item.rating)}',
+                              ),
                             ],
                           ),
                         ],
@@ -136,11 +153,11 @@ class FavoritesPage extends StatelessWidget {
                         ),
                         icon: const Icon(Icons.favorite, color: Colors.orange),
                         onPressed: () {
-                          AppStorageService.instance.toggleFavorite(item.name);
+                          changeFavorite(context, item.name);
                         },
                       ),
                       onTap: () {
-                        AppStorageService.instance.recordRestaurantClick(item);
+                        ClickTracker.recordRestaurantClick(item);
                         Navigator.push(
                           context,
                           MaterialPageRoute<void>(

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../../services/rongawi_cloud.dart';
+
 import 'package:geolocator/geolocator.dart';
 
 import '../../core/widgets/app_image.dart';
@@ -15,6 +18,8 @@ import 'edit_profile_page.dart';
 
 /// Halaman Profile Pengguna (Bagian Orang 5)
 /// Terhubung pada tab Profile di BottomNavigationBar (MainScaffold)
+final _zeroReviews = ValueNotifier<int>(0);
+
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
 
@@ -23,7 +28,8 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  String _cacheSize = '24.8 MB';
+  String get _cacheSize =>
+      '${(PaintingBinding.instance.imageCache.currentSizeBytes / 1048576).toStringAsFixed(1)} MB';
 
   bool get _isDark => UserProfileData.currentUser.isDark;
   String get _lang => UserProfileData.currentUser.language;
@@ -122,7 +128,17 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _toggleNotifikasi(bool value) async {
     if (value) {
-      await NotificationService.instance.requestPermission();
+      if (!await NotificationService.instance.requestPermission()) {
+        if (mounted) {
+          showTopToast(
+            context,
+            'Izin notifikasi belum aktif.',
+            backgroundColor: Colors.orange,
+            icon: Icons.notifications_off,
+          );
+        }
+        return;
+      }
       UserProfileData.currentUser.notificationsEnabled = true;
       await AppStorageService.instance.persistCurrentUser();
       await NotificationService.instance.showNotification(
@@ -400,6 +416,9 @@ class _ProfilePageState extends State<ProfilePage> {
                           if (!value.contains('@') || !value.contains('.')) {
                             return 'Masukkan format email yang valid';
                           }
+                          if (AppStorageService.instance.emailTaken(value)) {
+                            return 'Email sudah terdaftar';
+                          }
                           return null;
                         },
                       ),
@@ -434,11 +453,18 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                         validator: (value) {
+                          if (!AppStorageService.instance.passwordProvider) {
+                            return null;
+                          }
                           if (value == null || value.isEmpty) {
                             return 'Password wajib diisi untuk keamanan';
                           }
                           if (value.length < 6) {
                             return 'Password minimal 6 karakter';
+                          }
+                          if (AppStorageService.instance.cloud == null &&
+                              value != UserProfileData.currentUser.password) {
+                            return 'Password tidak sesuai';
                           }
                           return null;
                         },
@@ -468,15 +494,30 @@ class _ProfilePageState extends State<ProfilePage> {
                   onPressed: () async {
                     if (formKey.currentState!.validate()) {
                       Navigator.pop(dialogContext);
-                      await AppStorageService.instance.updateEmail(
-                        emailController.text.trim(),
-                      );
+                      try {
+                        await AppStorageService.instance.cloud?.reauthenticate(
+                          passwordController.text,
+                        );
+                        await AppStorageService.instance.updateEmail(
+                          emailController.text.trim(),
+                        );
+                      } catch (e) {
+                        if (mounted) {
+                          showTopToast(
+                            this.context,
+                            cloudError(e),
+                            backgroundColor: Colors.red,
+                            icon: Icons.error_outline,
+                          );
+                        }
+                        return;
+                      }
                       if (!mounted) return;
                       setState(() {});
                       _tampilkanNotifikasiSukses(
                         _tr(
-                          'Alamat email berhasil diubah!',
-                          'Email address updated!',
+                          'Periksa email baru untuk verifikasi, lalu masuk kembali.',
+                          'Verify the new email and sign in again.',
                           'Alamat email hasil diganti!',
                         ),
                       );
@@ -605,11 +646,18 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                         validator: (value) {
+                          if (!AppStorageService.instance.passwordProvider) {
+                            return null;
+                          }
                           if (value == null || value.isEmpty) {
                             return 'Password wajib diisi untuk keamanan';
                           }
                           if (value.length < 6) {
                             return 'Password minimal 6 karakter';
+                          }
+                          if (AppStorageService.instance.cloud == null &&
+                              value != UserProfileData.currentUser.password) {
+                            return 'Password tidak sesuai';
                           }
                           return null;
                         },
@@ -639,9 +687,24 @@ class _ProfilePageState extends State<ProfilePage> {
                   onPressed: () async {
                     if (formKey.currentState!.validate()) {
                       Navigator.pop(dialogContext);
-                      await AppStorageService.instance.updatePhone(
-                        phoneController.text.trim(),
-                      );
+                      try {
+                        await AppStorageService.instance.cloud?.reauthenticate(
+                          passwordController.text,
+                        );
+                        await AppStorageService.instance.updatePhone(
+                          phoneController.text.trim(),
+                        );
+                      } catch (e) {
+                        if (mounted) {
+                          showTopToast(
+                            this.context,
+                            cloudError(e),
+                            backgroundColor: Colors.red,
+                            icon: Icons.error_outline,
+                          );
+                        }
+                        return;
+                      }
                       if (!mounted) return;
                       setState(() {});
                       _tampilkanNotifikasiSukses(
@@ -723,46 +786,52 @@ class _ProfilePageState extends State<ProfilePage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Password Saat Ini',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextFormField(
-                        controller: oldPassController,
-                        obscureText: obscureOld,
-                        decoration: _buildInputDecoration(
-                          hintText: 'Masukkan password lama',
-                          icon: Icons.lock_outline,
-                          suffixIcon: IconButton(
-                            onPressed: () {
-                              setDialogState(() {
-                                obscureOld = !obscureOld;
-                              });
-                            },
-                            icon: Icon(
-                              obscureOld
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              color: Colors.grey,
-                              size: 18,
-                            ),
+                      if (AppStorageService.instance.passwordProvider) ...[
+                        const Text(
+                          'Password Saat Ini',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
                           ),
                         ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Password lama wajib diisi';
-                          }
-                          if (value.length < 6) {
-                            return 'Password minimal 6 karakter';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
+                        const SizedBox(height: 6),
+                        TextFormField(
+                          controller: oldPassController,
+                          obscureText: obscureOld,
+                          decoration: _buildInputDecoration(
+                            hintText: 'Masukkan password lama',
+                            icon: Icons.lock_outline,
+                            suffixIcon: IconButton(
+                              onPressed: () {
+                                setDialogState(() {
+                                  obscureOld = !obscureOld;
+                                });
+                              },
+                              icon: Icon(
+                                obscureOld
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                color: Colors.grey,
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return 'Password lama wajib diisi';
+                            }
+                            if (value.length < 6) {
+                              return 'Password minimal 6 karakter';
+                            }
+                            if (AppStorageService.instance.cloud == null &&
+                                value != UserProfileData.currentUser.password) {
+                              return 'Password tidak sesuai';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                      ],
                       const Text(
                         'Password Baru',
                         style: TextStyle(
@@ -867,9 +936,24 @@ class _ProfilePageState extends State<ProfilePage> {
                   onPressed: () async {
                     if (formKey.currentState!.validate()) {
                       Navigator.pop(dialogContext);
-                      await AppStorageService.instance.updatePassword(
-                        newPassController.text,
-                      );
+                      try {
+                        await AppStorageService.instance.cloud?.reauthenticate(
+                          oldPassController.text,
+                        );
+                        await AppStorageService.instance.updatePassword(
+                          newPassController.text,
+                        );
+                      } catch (e) {
+                        if (mounted) {
+                          showTopToast(
+                            this.context,
+                            cloudError(e),
+                            backgroundColor: Colors.red,
+                            icon: Icons.error_outline,
+                          );
+                        }
+                        return;
+                      }
                       if (!mounted) return;
                       _tampilkanNotifikasiSukses(
                         _tr(
@@ -1160,9 +1244,9 @@ class _ProfilePageState extends State<ProfilePage> {
           'Naha rute dina Maps peryogi GPS aktif?',
         ),
         'a': _tr(
-          'Tidak. Peta dan estimasi waktu tempuh di aplikasi ini berjalan secara lokal sebagai simulasi visual.',
-          'No. The map and travel time estimation run locally as a visual simulation.',
-          'Henteu. Peta sareng estimasi waktos di aplikasi ieu jalan sacara lokal salaku simulasi visual.',
+          'Gunakan GPS untuk navigasi langsung atau tekan lama pada peta untuk memilih titik awal. Perhitungan rute memerlukan internet.',
+          'Use GPS for live navigation or long press the map to set a starting point. Routing requires internet.',
+          'Anggo GPS atanapi pencét lila dina peta pikeun milih titik awal. Rute peryogi internét.',
         ),
       },
       {
@@ -1394,7 +1478,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _konfirmasiClearCache() {
-    if (_cacheSize == '0.0 MB') {
+    if (PaintingBinding.instance.imageCache.currentSizeBytes == 0) {
       _tampilkanNotifikasiSukses(
         _tr(
           'Cache aplikasi sudah bersih (0.0 MB).',
@@ -1471,9 +1555,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               onPressed: () {
                 final ukuranLama = _cacheSize;
-                setState(() {
-                  _cacheSize = '0.0 MB';
-                });
+                setState(PaintingBinding.instance.imageCache.clear);
                 Navigator.pop(dialogContext);
                 _tampilkanNotifikasiSukses(
                   _tr(
@@ -1551,7 +1633,19 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               onPressed: () async {
                 Navigator.pop(dialogContext);
-                await AppStorageService.instance.logout();
+                try {
+                  await AppStorageService.instance.logout();
+                } catch (e) {
+                  if (mounted) {
+                    showTopToast(
+                      context,
+                      cloudError(e),
+                      icon: Icons.error_outline,
+                      backgroundColor: Colors.red,
+                    );
+                  }
+                  return;
+                }
                 if (!mounted) return;
                 showTopToast(
                   context,
@@ -1564,7 +1658,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   icon: Icons.logout,
                 );
                 Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (context) => const LoginPage()),
+                  MaterialPageRoute(builder: (context) => const MainScaffold()),
                   (route) => false,
                 );
               },
@@ -1616,8 +1710,8 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
           content: Text(
             _tr(
-              'Tindakan ini bersifat permanen. Semua data profil, ulasan, dan daftar favoritmu akan dihapus. Apakah kamu yakin ingin menghapus akun?',
-              'This action is permanent. All your profile data, reviews, and favorites will be deleted. Are you sure you want to delete your account?',
+              'Hapus akun, profil, pertemanan, favorit, ulasan, komentar, dan riwayat pengajuan secara permanen? Tempat yang sudah terbit tetap ada di katalog.',
+              'Permanently delete your account, profile, friendships, favorites, reviews, comments and submissions? Published places will remain in the catalog.',
               'Tindakan ieu sipatna permanén. Sadaya data profil, ulasan, sareng karesep anjeun bakal dihapus. Naha anjeun yakin badé ngahapus akun?',
             ),
             style: TextStyle(fontSize: 13.5, color: textColor, height: 1.4),
@@ -1642,7 +1736,19 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               onPressed: () async {
                 Navigator.pop(dialogContext);
-                await AppStorageService.instance.deleteCurrentAccount();
+                try {
+                  await AppStorageService.instance.deleteCurrentAccount();
+                } catch (e) {
+                  if (mounted) {
+                    showTopToast(
+                      context,
+                      cloudError(e),
+                      backgroundColor: Colors.red,
+                      icon: Icons.error_outline,
+                    );
+                  }
+                  return;
+                }
                 if (!mounted) return;
                 showTopToast(
                   context,
@@ -1655,7 +1761,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   icon: Icons.delete_forever_outlined,
                 );
                 Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (context) => const LoginPage()),
+                  MaterialPageRoute(builder: (context) => const MainScaffold()),
                   (route) => false,
                 );
               },
@@ -1791,7 +1897,9 @@ class _ProfilePageState extends State<ProfilePage> {
                                       const SizedBox(width: 3),
                                       Expanded(
                                         child: Text(
-                                          '${user.location}, Bandung',
+                                          user.location == 'Bandung'
+                                              ? 'Bandung'
+                                              : '${user.location}, Bandung',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1851,20 +1959,25 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _buildStatCard(
-                      icon: Icons.rate_review,
-                      iconColor: Colors.amber.shade800,
-                      bgColor: Colors.amber.shade50,
-                      value: '12',
-                      label: _tr('Ulasan', 'Reviews', 'Ulasan'),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const ReviewsPage(),
-                          ),
-                        );
-                      },
+                    child: ValueListenableBuilder<int>(
+                      valueListenable:
+                          AppStorageService.instance.cloud?.reviewCount ??
+                          _zeroReviews,
+                      builder: (context, count, _) => _buildStatCard(
+                        icon: Icons.rate_review,
+                        iconColor: Colors.amber.shade800,
+                        bgColor: Colors.amber.shade50,
+                        value: '$count',
+                        label: _tr('Ulasan', 'Reviews', 'Ulasan'),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const ReviewsPage(),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1873,7 +1986,9 @@ class _ProfilePageState extends State<ProfilePage> {
                       icon: Icons.restaurant_menu,
                       iconColor: Colors.teal,
                       bgColor: Colors.teal.shade50,
-                      value: user.favoriteCategory,
+                      value: user.favoriteCategory.isEmpty
+                          ? 'Semua'
+                          : user.favoriteCategory,
                       label: _tr(
                         'Selera Utama',
                         'Top Craving',
@@ -1928,7 +2043,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         'Réncang Kuliner',
                       ),
                       subtitle: _tr(
-                        'Cari teman dan lihat rekomendasi tempat makan',
+                        'Cari teman, salin kode, atau terima permintaan',
                         'Find friends and see spot recommendations',
                         'Milari réncang sareng rékoméndasi kuliner',
                       ),
@@ -1990,7 +2105,8 @@ class _ProfilePageState extends State<ProfilePage> {
                             'View status of all your place submissions',
                             'Tingali status sadaya pangajuan anjeun',
                           ),
-                          trailingBadge: '${submissions.length}',
+                          trailingBadge:
+                              '${AppStorageService.instance.mySubmissions.length}',
                           onTap: () => _requireLogin(
                             _tr(
                               'Riwayat Pengajuan',
@@ -2399,8 +2515,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
                     subtitle: Text(
                       _tr(
-                        'Hapus data gambar & pencarian sementara',
-                        'Delete temporary image & search data',
+                        'Bersihkan cache gambar di memori',
+                        'Clear cached images from memory',
                         'Hapus data gambar & pilarian saheulaanan',
                       ),
                       style: const TextStyle(color: Colors.grey, fontSize: 11),

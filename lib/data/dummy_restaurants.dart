@@ -13,6 +13,8 @@ class Restaurant {
   final double? latitude;
   final double? longitude;
   final String mapsUrl;
+  final List<Map<String, String>> menu;
+  final List<String> gallery;
 
   const Restaurant({
     required this.name,
@@ -29,6 +31,8 @@ class Restaurant {
     this.latitude,
     this.longitude,
     this.mapsUrl = '',
+    this.menu = const [],
+    this.gallery = const [],
   });
 
   Restaurant copyWith({
@@ -61,9 +65,13 @@ class Restaurant {
     latitude: latitude ?? this.latitude,
     longitude: longitude ?? this.longitude,
     mapsUrl: mapsUrl ?? this.mapsUrl,
+    menu: menu,
+    gallery: gallery,
   );
 
   Map<String, dynamic> toJson() => {
+    if (menu.isNotEmpty) 'menu': menu,
+    if (gallery.isNotEmpty) 'gallery': gallery,
     'name': name,
     'category': category,
     'priceRange': priceRange,
@@ -83,8 +91,23 @@ class Restaurant {
   };
 
   factory Restaurant.fromJson(Map<String, dynamic> json) => Restaurant(
+    menu: [
+      if (json['menu'] is List)
+        for (final m in (json['menu'] as List).whereType<Map>())
+          if (m['name'] is String)
+            {
+              for (final k in m.keys.whereType<String>())
+                if (m[k] != null) k: m[k].toString(),
+            },
+    ],
+    gallery: [
+      if (json['gallery'] is List)
+        ...(json['gallery'] as List).whereType<String>(),
+    ],
     latitude: double.tryParse('${json['latitude'] ?? json['lat']}'),
-    longitude: double.tryParse('${json['longitude'] ?? json['lng'] ?? json['lon']}'),
+    longitude: double.tryParse(
+      '${json['longitude'] ?? json['lng'] ?? json['lon']}',
+    ),
     mapsUrl: (json['mapsUrl'] ?? '').toString(),
     name: (json['name'] ?? '').toString(),
     category: (json['category'] ?? 'Sunda').toString(),
@@ -97,8 +120,9 @@ class Restaurant {
     imageUrl: (json['imageUrl'] ?? '').toString(),
     address: (json['address'] ?? 'Bandung, Jawa Barat').toString(),
     openHours: (json['openHours'] ?? '10.00 - 22.00 WIB').toString(),
-    description: (json['description'] ?? 'Tempat makan rekomendasi di kawasan Bandung.')
-        .toString(),
+    description:
+        (json['description'] ?? 'Tempat makan rekomendasi di kawasan Bandung.')
+            .toString(),
     clickCount: (json['clickCount'] is int)
         ? json['clickCount'] as int
         : int.tryParse('${json['clickCount']}') ?? 0,

@@ -91,7 +91,8 @@ class _SubmissionHistoryPageState extends State<SubmissionHistoryPage> {
       ),
       body: ValueListenableBuilder<List<PlaceSubmission>>(
         valueListenable: AppStorageService.instance.submissionsNotifier,
-        builder: (context, allSubmissions, _) {
+        builder: (context, _, _) {
+          final allSubmissions = AppStorageService.instance.mySubmissions;
           final filtered = _selectedStatus == 'all'
               ? allSubmissions
               : allSubmissions

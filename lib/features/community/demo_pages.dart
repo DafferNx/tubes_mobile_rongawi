@@ -1,11 +1,20 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/widgets/app_image.dart';
 import '../../core/widgets/top_toast.dart';
 import '../../data/dummy_restaurants.dart';
+import '../../data/click_tracker.dart';
+import '../restaurant/restaurant_detail_page.dart';
 import '../../services/app_storage_service.dart';
+import '../../services/rongawi_cloud.dart';
 import '../profile/edit_profile_page.dart';
+import '../maps/destination_picker.dart';
+import '../maps/map_catalog.dart';
+
+import 'package:latlong2/latlong.dart';
+
 import 'submission_history_page.dart';
 
 void showSuccess(BuildContext context, String action) {
@@ -55,6 +64,49 @@ class FriendsPage extends StatefulWidget {
 }
 
 class _FriendsPageState extends State<FriendsPage> {
+  Future<bool> _update(Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        showTopToast(
+          context,
+          cloudError(e),
+          icon: Icons.error_outline,
+          backgroundColor: Colors.red,
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _ensureVisible() async {
+    final cloud = AppStorageService.instance.cloud;
+    if (cloud == null || cloud.visibleToFriends.value) return true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Aktifkan profil Teman Kuliner?'),
+        content: const Text(
+          'Nama dan kategori favoritmu akan terlihat oleh anggota lain. Email dan nomor HP tetap pribadi.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Aktifkan'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return false;
+    return _update(() => cloud.setVisible(true));
+  }
+
   final TextEditingController _searchController = TextEditingController();
 
   bool get _isDark => UserProfileData.isDarkMode;
@@ -261,7 +313,11 @@ class _FriendsPageState extends State<FriendsPage> {
             ),
             onPressed: () async {
               Navigator.pop(dialogContext);
-              await AppStorageService.instance.removeFriend(friend.id);
+              if (!await _update(
+                () => AppStorageService.instance.removeFriend(friend.id),
+              )) {
+                return;
+              }
               if (!mounted) return;
               showTopToast(
                 context,
@@ -314,6 +370,7 @@ class _FriendsPageState extends State<FriendsPage> {
             if (query.isEmpty) return true;
             return f.name.toLowerCase().contains(query) ||
                 f.username.toLowerCase().contains(query) ||
+                f.favoriteCategory.toLowerCase().contains(query) ||
                 f.favoriteSpot.toLowerCase().contains(query);
           }).toList();
 
@@ -330,14 +387,102 @@ class _FriendsPageState extends State<FriendsPage> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
             children: [
+              if (AppStorageService.instance.cloud case final cloud?)
+                ValueListenableBuilder<bool>(
+                  valueListenable: cloud.visibleToFriends,
+                  builder: (_, visible, _) {
+                    final id = cloud.auth.currentUser?.uid ?? '';
+                    final code = '@${id.substring(0, id.length.clamp(0, 8))}';
+                    return Card(
+                      elevation: 0,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      color: _isDark
+                          ? const Color(0xff30271f)
+                          : const Color(0xfffff5e9),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 12, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                _tr('Tampilkan profil saya', 'Show my profile'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              subtitle: Text(
+                                visible
+                                    ? _tr(
+                                        'Nama dan kategori favoritmu terlihat oleh anggota lain.',
+                                        'Members can see your name and favorite category.',
+                                      )
+                                    : _tr(
+                                        'Aktifkan agar teman bisa menemukanmu.',
+                                        'Enable so friends can find you.',
+                                      ),
+                              ),
+                              value: visible,
+                              onChanged: (v) =>
+                                  _update(() => cloud.setVisible(v)),
+                            ),
+                            if (visible)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      code,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 17,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(text: code),
+                                      );
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Kode teman disalin'),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.copy_rounded,
+                                      size: 17,
+                                    ),
+                                    label: Text(_tr('Salin kode', 'Copy code')),
+                                  ),
+                                ],
+                              ),
+                            Text(
+                              _tr(
+                                'Minta teman mengaktifkan profilnya juga. Cari nama atau kodenya, lalu ketuk Tambah.',
+                                'Ask friends to enable their profile too. Search by name or code, then tap Add.',
+                              ),
+                              style: TextStyle(color: textColor, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               TextField(
                 controller: _searchController,
                 style: TextStyle(color: textColor),
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   hintText: _tr(
-                    'Cari nama, username, atau spot favorit...',
-                    'Search name, username, or favorite spot...',
+                    'Cari nama, @kode, atau kategori',
+                    'Search by name, @code or category',
                     'Milari nami, username, atanapi tempat karesep...',
                   ),
                   hintStyle: const TextStyle(color: Colors.grey, fontSize: 13),
@@ -427,8 +572,10 @@ class _FriendsPageState extends State<FriendsPage> {
                         ),
                         IconButton(
                           tooltip: _tr('Tolak', 'Decline', 'Tolak'),
-                          onPressed: () => AppStorageService.instance
-                              .declineFriendRequest(req.id),
+                          onPressed: () => _update(
+                            () => AppStorageService.instance
+                                .declineFriendRequest(req.id),
+                          ),
                           icon: const Icon(Icons.close, color: Colors.grey),
                         ),
                         ElevatedButton(
@@ -443,8 +590,10 @@ class _FriendsPageState extends State<FriendsPage> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                          onPressed: () => AppStorageService.instance
-                              .acceptFriendRequest(req.id),
+                          onPressed: () => _update(
+                            () => AppStorageService.instance
+                                .acceptFriendRequest(req.id),
+                          ),
                           child: Text(
                             _tr('Terima', 'Accept', 'Tampi'),
                             style: const TextStyle(
@@ -562,7 +711,9 @@ class _FriendsPageState extends State<FriendsPage> {
                   ),
                   child: Text(
                     _tr(
-                      'Tidak ada rekomendasi teman lainnya.',
+                      query.isEmpty
+                          ? 'Belum ada anggota lain yang bisa ditambahkan.'
+                          : 'Tidak ditemukan. Periksa kode dan pastikan profil teman aktif.',
                       'No more suggested friends.',
                       'Teu aya rékoméndasi réncang sanésna.',
                     ),
@@ -600,7 +751,9 @@ class _FriendsPageState extends State<FriendsPage> {
                           ),
                         ),
                         subtitle: Text(
-                          '${item.username} • ${item.favoriteCategory}',
+                          item.status == 'pending_sent'
+                              ? _tr('Menunggu persetujuan', 'Request sent')
+                              : '${item.username} • ${item.favoriteCategory}',
                           style: const TextStyle(
                             color: Colors.grey,
                             fontSize: 12,
@@ -619,10 +772,12 @@ class _FriendsPageState extends State<FriendsPage> {
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                 ),
-                                onPressed: () => AppStorageService.instance
-                                    .cancelFriendRequest(item.id),
+                                onPressed: () => _update(
+                                  () => AppStorageService.instance
+                                      .cancelFriendRequest(item.id),
+                                ),
                                 child: Text(
-                                  _tr('Menunggu', 'Pending', 'Ngantosan'),
+                                  _tr('Batalkan', 'Cancel', 'Bolaykeun'),
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     color: Colors.grey,
@@ -642,8 +797,15 @@ class _FriendsPageState extends State<FriendsPage> {
                                   ),
                                 ),
                                 onPressed: () async {
-                                  await AppStorageService.instance
-                                      .sendFriendRequest(item.id);
+                                  if (!await _ensureVisible() || !mounted) {
+                                    return;
+                                  }
+                                  if (!await _update(
+                                    () => AppStorageService.instance
+                                        .sendFriendRequest(item.id),
+                                  )) {
+                                    return;
+                                  }
                                   if (!mounted) return;
                                   showTopToast(
                                     this.context,
@@ -682,6 +844,29 @@ class _FriendsPageState extends State<FriendsPage> {
 }
 
 // ============================= PLACE FORM PAGE (TASK A2 + B8) =============================
+
+Future<String?> _pickPlace(
+  BuildContext context,
+  String name,
+  String address,
+  String link, {
+  bool admin = false,
+}) async {
+  FocusScope.of(context).unfocus();
+  final pin = await Navigator.of(context, rootNavigator: true).push<LatLng>(
+    MaterialPageRoute(
+      builder: (_) => DestinationPicker(
+        name: name.trim().isEmpty ? 'Lokasi tempat makan' : name.trim(),
+        address: address.trim().isEmpty ? 'Bandung' : address.trim(),
+        pin: pointFromLink(link),
+        hint: admin
+            ? 'Periksa posisi pin sebelum menyetujui pengajuan.'
+            : 'Titik ini akan disertakan dalam pengajuan.',
+      ),
+    ),
+  );
+  return pin == null ? null : mapsLink(pin);
+}
 
 class PlaceFormPage extends StatefulWidget {
   final bool admin;
@@ -811,7 +996,9 @@ class _PlaceFormPageState extends State<PlaceFormPage> {
     try {
       final picked = await ImagePicker().pickImage(
         source: fromCamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 80,
+        imageQuality: 78,
+        maxWidth: 960,
+        maxHeight: 960,
       );
       if (picked == null || !mounted) return;
       setState(() {
@@ -833,8 +1020,39 @@ class _PlaceFormPageState extends State<PlaceFormPage> {
     }
   }
 
+  bool _sending = false;
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_sending) return;
+    if (!_formKey.currentState!.validate()) {
+      showTopToast(
+        context,
+        'Periksa nama, alamat, dan kisaran harga.',
+        backgroundColor: Colors.red.shade600,
+        icon: Icons.error_outline,
+      );
+      return;
+    }
+    _sending = true;
+    try {
+      try {
+        await _sendPlace();
+      } catch (e) {
+        if (mounted) {
+          showTopToast(
+            context,
+            cloudError(e),
+            backgroundColor: Colors.red,
+            icon: Icons.error_outline,
+          );
+        }
+        return;
+      }
+    } finally {
+      _sending = false;
+    }
+  }
+
+  Future<void> _sendPlace() async {
     final user = UserProfileData.currentUser;
     final submission = PlaceSubmission(
       id: 'sub_${DateTime.now().millisecondsSinceEpoch}',
@@ -960,6 +1178,13 @@ class _PlaceFormPageState extends State<PlaceFormPage> {
 
   @override
   Widget build(BuildContext context) {
+    final user = UserProfileData.currentUser;
+    if (!user.isLoggedIn || (widget.admin && !user.isAdmin)) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Akun ini tidak memiliki akses.')),
+      );
+    }
     final bgColor = _isDark ? const Color(0xFF121212) : Colors.white;
     final cardColor = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
     final textColor = _isDark ? Colors.white : Colors.black87;
@@ -1009,366 +1234,392 @@ class _PlaceFormPageState extends State<PlaceFormPage> {
       ),
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
-          children: [
-            // Banner tombol menuju halaman Riwayat Pengajuan terpisah (Asdos 07:13–07:35)
-            if (!widget.admin) ...[
-              ValueListenableBuilder<List<PlaceSubmission>>(
-                valueListenable: AppStorageService.instance.submissionsNotifier,
-                builder: (context, submissions, _) => InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SubmissionHistoryPage(),
-                    ),
-                  ),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: _isDark
-                          ? Colors.orange.withValues(alpha: 0.14)
-                          : Colors.orange.shade50,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.orange.withValues(alpha: 0.35),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Banner tombol menuju halaman Riwayat Pengajuan terpisah (Asdos 07:13–07:35)
+              if (!widget.admin) ...[
+                ValueListenableBuilder<List<PlaceSubmission>>(
+                  valueListenable:
+                      AppStorageService.instance.submissionsNotifier,
+                  builder: (context, submissions, _) => InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SubmissionHistoryPage(),
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        const CircleAvatar(
-                          backgroundColor: Colors.orange,
-                          radius: 18,
-                          child: Icon(
-                            Icons.history_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: _isDark
+                            ? Colors.orange.withValues(alpha: 0.14)
+                            : Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.orange.withValues(alpha: 0.35),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${_tr('Riwayat Pengajuan Saya', 'My Submission History', 'Riwayat Pangajuan')} (${submissions.length})',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13.5,
-                                  color: textColor,
-                                ),
-                              ),
-                              Text(
-                                _tr(
-                                  'Lihat riwayat lengkap status verifikasi admin',
-                                  'View full verification status history',
-                                  'Tingali riwayat lengkep status vérifikasi',
-                                ),
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right, color: Colors.orange),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-            ],
-
-            Text(
-              widget.admin
-                  ? _tr(
-                      'Lengkapi informasi tempat makan untuk katalog kuliner Bandung Foodies.',
-                      'Complete place details for the Bandung Foodies catalog.',
-                      'Lengkepan inpormasi tempat tuang pikeun katalog.',
-                    )
-                  : _tr(
-                      'Punya tempat makan favorit di Bandung? Ajukan di sini agar ditinjau admin.',
-                      'Know a great dining spot in Bandung? Submit it for admin review.',
-                      'Gaduh tempat tuang karesep? Ajukeun di dieu.',
-                    ),
-              style: const TextStyle(color: Colors.grey, fontSize: 12.5),
-            ),
-            const SizedBox(height: 16),
-
-            // Upload Foto Asli via image_picker
-            GestureDetector(
-              onTap: _openPhotoPicker,
-              child: Container(
-                height: 165,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: _isDark ? const Color(0xFF1E1E1E) : Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: borderColor,
-                    style: BorderStyle.solid,
-                  ),
-                ),
-                child: _imagePath.isEmpty
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      ),
+                      child: Row(
                         children: [
-                          const Icon(
-                            Icons.add_photo_alternate_outlined,
-                            color: Colors.orange,
-                            size: 38,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _tr(
-                              'Tambahkan Foto Tempat Makan',
-                              'Add Dining Spot Photo',
-                              'Tambih Poto Tempat Tuang',
-                            ),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: textColor,
+                          const CircleAvatar(
+                            backgroundColor: Colors.orange,
+                            radius: 18,
+                            child: Icon(
+                              Icons.history_rounded,
+                              color: Colors.white,
+                              size: 20,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _tr(
-                              'Ketuk untuk memilih dari Galeri atau Kamera',
-                              'Tap to choose from Gallery or Camera',
-                              'Pencét pikeun milih ti Galéri atanapi Kaméra',
-                            ),
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      )
-                    : Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(15),
-                            child: AppImage(path: _imagePath, fit: BoxFit.cover),
-                          ),
-                          Positioned(
-                            right: 10,
-                            bottom: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.65),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.edit,
-                                    color: Colors.white,
-                                    size: 14,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${_tr('Riwayat Pengajuan Saya', 'My Submission History', 'Riwayat Pangajuan')} (${AppStorageService.instance.mySubmissions.length})',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                    color: textColor,
                                   ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    _imageName ??
-                                        _tr('Ganti Foto', 'Change', 'Ganti'),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                    ),
+                                ),
+                                Text(
+                                  _tr(
+                                    'Lihat riwayat lengkap status verifikasi admin',
+                                    'View full verification status history',
+                                    'Tingali riwayat lengkep status vérifikasi',
                                   ),
-                                ],
-                              ),
+                                  style: const TextStyle(
+                                    color: Colors.grey,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                          const Icon(Icons.chevron_right, color: Colors.orange),
                         ],
                       ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            TextFormField(
-              controller: _nameController,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr('Nama Tempat', 'Place Name', 'Nami Tempat'),
-                _tr(
-                  'Contoh: Warung Seblak Teh Rina',
-                  'e.g. Warung Seblak Teh Rina',
-                  'Conto: Warung Seblak Teh Rina',
-                ),
-                Icons.storefront_outlined,
-              ),
-              validator: (v) => (v == null || v.trim().length < 3)
-                  ? _tr(
-                      'Nama tempat minimal 3 karakter',
-                      'Place name must be at least 3 characters',
-                      'Nami tempat minimal 3 karakter',
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selectedCategory,
-                    dropdownColor: cardColor,
-                    style: TextStyle(color: textColor, fontSize: 13.5),
-                    decoration: _inputDeco(
-                      _tr('Kategori', 'Category', 'Kategori'),
-                      '',
-                      Icons.restaurant_menu,
                     ),
-                    items: _categories
-                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _selectedCategory = v);
-                    },
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selectedLocation,
-                    dropdownColor: cardColor,
-                    style: TextStyle(color: textColor, fontSize: 13.5),
-                    decoration: _inputDeco(
-                      _tr('Kawasan', 'Area', 'Wewengkon'),
-                      '',
-                      Icons.location_on_outlined,
-                    ),
-                    items: _locations
-                        .map((l) => DropdownMenuItem(value: l, child: Text(l)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _selectedLocation = v);
-                    },
-                  ),
-                ),
+                const SizedBox(height: 18),
               ],
-            ),
-            const SizedBox(height: 14),
 
-            TextFormField(
-              controller: _addressController,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr('Alamat Lengkap', 'Full Address', 'Alamat Lengkep'),
-                'Jl. Ir. H. Juanda No. 10, Bandung',
-                Icons.map_outlined,
+              Text(
+                widget.admin
+                    ? _tr(
+                        'Lengkapi informasi tempat makan untuk katalog kuliner Bandung Foodies.',
+                        'Complete place details for the Bandung Foodies catalog.',
+                        'Lengkepan inpormasi tempat tuang pikeun katalog.',
+                      )
+                    : _tr(
+                        'Punya tempat makan favorit di Bandung? Ajukan di sini agar ditinjau admin.',
+                        'Know a great dining spot in Bandung? Submit it for admin review.',
+                        'Gaduh tempat tuang karesep? Ajukeun di dieu.',
+                      ),
+                style: const TextStyle(color: Colors.grey, fontSize: 12.5),
               ),
-              validator: (v) => (v == null || v.trim().length < 5)
-                  ? _tr(
-                      'Alamat lengkap wajib diisi',
-                      'Full address is required',
-                      'Alamat lengkep wajib dieusi',
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 16),
 
-            TextFormField(
-              controller: _priceController,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr('Kisaran Harga', 'Price Range', 'Rentang Pangaos'),
-                'Rp15rb - Rp35rb',
-                Icons.payments_outlined,
-              ),
-              validator: (v) => (v == null || v.trim().isEmpty)
-                  ? _tr(
-                      'Kisaran harga wajib diisi',
-                      'Price range is required',
-                      'Rentang pangaos wajib dieusi',
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 14),
-
-            TextFormField(
-              controller: _hoursController,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr('Jam Buka', 'Opening Hours', 'Jam Buka'),
-                '10.00 - 22.00 WIB',
-                Icons.schedule_outlined,
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            TextFormField(
-              controller: _mapsController,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr(
-                  'Tautan Google Maps (opsional)',
-                  'Google Maps Link (optional)',
-                  'Tautan Google Maps (opsional)',
-                ),
-                'https://maps.google.com/...',
-                Icons.link,
-              ),
-            ),
-            const SizedBox(height: 14),
-
-            TextFormField(
-              controller: _descController,
-              maxLines: 3,
-              style: TextStyle(color: textColor),
-              decoration: _inputDeco(
-                _tr('Deskripsi', 'Description', 'Déskripsi'),
-                _tr(
-                  'Ceritakan menu andalan & suasana tempat ini...',
-                  'Describe signature dishes & atmosphere...',
-                  'Caritakeun menu andalan tempat ieu...',
-                ),
-                Icons.notes_outlined,
-              ),
-            ),
-            const SizedBox(height: 22),
-
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.orange,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              // Upload Foto Asli via image_picker
+              GestureDetector(
+                onTap: _openPhotoPicker,
+                child: Container(
+                  height: 165,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: _isDark
+                        ? const Color(0xFF1E1E1E)
+                        : Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: borderColor,
+                      style: BorderStyle.solid,
+                    ),
                   ),
-                ),
-                onPressed: _submit,
-                icon: Icon(
-                  widget.admin ? Icons.publish : Icons.send_outlined,
-                  color: Colors.white,
-                  size: 18,
-                ),
-                label: Text(
-                  widget.admin
-                      ? _tr('Simpan ke Katalog', 'Publish Place', 'Simpen')
-                      : _tr(
-                          'Kirim Pengajuan',
-                          'Submit for Review',
-                          'Kirim Pangajuan',
+                  child: _imagePath.isEmpty
+                      ? Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.add_photo_alternate_outlined,
+                              color: Colors.orange,
+                              size: 38,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _tr(
+                                'Tambahkan Foto Tempat Makan',
+                                'Add Dining Spot Photo',
+                                'Tambih Poto Tempat Tuang',
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _tr(
+                                'Ketuk untuk memilih dari Galeri atau Kamera',
+                                'Tap to choose from Gallery or Camera',
+                                'Pencét pikeun milih ti Galéri atanapi Kaméra',
+                              ),
+                              style: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(15),
+                              child: AppImage(
+                                path: _imagePath,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            Positioned(
+                              right: 10,
+                              bottom: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.edit,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _imageName ??
+                                          _tr('Ganti Foto', 'Change', 'Ganti'),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                  style: const TextStyle(
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _nameController,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr('Nama Tempat', 'Place Name', 'Nami Tempat'),
+                  _tr(
+                    'Contoh: Warung Seblak Teh Rina',
+                    'e.g. Warung Seblak Teh Rina',
+                    'Conto: Warung Seblak Teh Rina',
+                  ),
+                  Icons.storefront_outlined,
+                ),
+                validator: (v) => (v == null || v.trim().length < 3)
+                    ? _tr(
+                        'Nama tempat minimal 3 karakter',
+                        'Place name must be at least 3 characters',
+                        'Nami tempat minimal 3 karakter',
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _selectedCategory,
+                dropdownColor: cardColor,
+                style: TextStyle(color: textColor, fontSize: 13.5),
+                decoration: _inputDeco(
+                  _tr('Kategori', 'Category', 'Kategori'),
+                  '',
+                  Icons.restaurant_menu,
+                ),
+                items: _categories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedCategory = v);
+                },
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _selectedLocation,
+                dropdownColor: cardColor,
+                style: TextStyle(color: textColor, fontSize: 13.5),
+                decoration: _inputDeco(
+                  _tr('Kawasan', 'Area', 'Wewengkon'),
+                  '',
+                  Icons.location_on_outlined,
+                ),
+                items: _locations
+                    .map((l) => DropdownMenuItem(value: l, child: Text(l)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedLocation = v);
+                },
+              ),
+              const SizedBox(height: 14),
+
+              TextFormField(
+                controller: _addressController,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr('Alamat Lengkap', 'Full Address', 'Alamat Lengkep'),
+                  'Jl. Ir. H. Juanda No. 10, Bandung',
+                  Icons.map_outlined,
+                ),
+                validator: (v) => (v == null || v.trim().length < 5)
+                    ? _tr(
+                        'Alamat lengkap wajib diisi',
+                        'Full address is required',
+                        'Alamat lengkep wajib dieusi',
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+
+              TextFormField(
+                controller: _priceController,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr('Kisaran Harga', 'Price Range', 'Rentang Pangaos'),
+                  'Rp15rb - Rp35rb',
+                  Icons.payments_outlined,
+                ),
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? _tr(
+                        'Kisaran harga wajib diisi',
+                        'Price range is required',
+                        'Rentang pangaos wajib dieusi',
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+
+              TextFormField(
+                controller: _hoursController,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr('Jam Buka', 'Opening Hours', 'Jam Buka'),
+                  '10.00 - 22.00 WIB',
+                  Icons.schedule_outlined,
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              TextFormField(
+                controller: _mapsController,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr(
+                    'Tautan Google Maps (opsional)',
+                    'Google Maps Link (optional)',
+                    'Tautan Google Maps (opsional)',
+                  ),
+                  'https://maps.google.com/...',
+                  Icons.link,
+                ),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _mapsController,
+                builder: (context, value, _) {
+                  final point = pointFromLink(value.text);
+                  return OutlinedButton.icon(
+                    icon: const Icon(Icons.add_location_alt_outlined),
+                    onPressed: () async {
+                      final link = await _pickPlace(
+                        context,
+                        _nameController.text,
+                        _addressController.text,
+                        _mapsController.text,
+                      );
+                      if (mounted && link != null) _mapsController.text = link;
+                    },
+                    label: Text(
+                      point == null
+                          ? 'Pilih lokasi di peta'
+                          : 'Ubah pin · ${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}',
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 14),
+
+              TextFormField(
+                controller: _descController,
+                maxLines: 3,
+                style: TextStyle(color: textColor),
+                decoration: _inputDeco(
+                  _tr('Deskripsi', 'Description', 'Déskripsi'),
+                  _tr(
+                    'Ceritakan menu andalan & suasana tempat ini...',
+                    'Describe signature dishes & atmosphere...',
+                    'Caritakeun menu andalan tempat ieu...',
+                  ),
+                  Icons.notes_outlined,
+                ),
+              ),
+              const SizedBox(height: 22),
+
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _submit,
+                  icon: Icon(
+                    widget.admin ? Icons.publish : Icons.send_outlined,
                     color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
+                    size: 18,
+                  ),
+                  label: Text(
+                    widget.admin
+                        ? _tr('Simpan ke Katalog', 'Publish Place', 'Simpen')
+                        : _tr(
+                            'Kirim Pengajuan',
+                            'Submit for Review',
+                            'Kirim Pangajuan',
+                          ),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1434,10 +1685,22 @@ class _AdminPageState extends State<AdminPage> {
             ),
             onPressed: () async {
               Navigator.pop(dialogContext);
-              await AppStorageService.instance.rejectSubmission(
-                sub.id,
-                reasonController.text,
-              );
+              try {
+                await AppStorageService.instance.rejectSubmission(
+                  sub.id,
+                  reasonController.text,
+                );
+              } catch (e) {
+                if (mounted) {
+                  showTopToast(
+                    context,
+                    cloudError(e),
+                    backgroundColor: Colors.red,
+                    icon: Icons.error_outline,
+                  );
+                }
+                return;
+              }
               if (!mounted) return;
               showSuccess(
                 context,
@@ -1460,6 +1723,13 @@ class _AdminPageState extends State<AdminPage> {
 
   @override
   Widget build(BuildContext context) {
+    final user = UserProfileData.currentUser;
+    if (!user.isAdmin) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Akun ini tidak memiliki akses.')),
+      );
+    }
     final bgColor = _isDark ? const Color(0xFF121212) : const Color(0xFFF9FAFB);
     final cardColor = _isDark ? const Color(0xFF1E1E1E) : Colors.white;
     final textColor = _isDark ? Colors.white : Colors.black87;
@@ -1496,9 +1766,14 @@ class _AdminPageState extends State<AdminPage> {
           ),
         ],
       ),
-      body: ValueListenableBuilder<List<PlaceSubmission>>(
-        valueListenable: AppStorageService.instance.submissionsNotifier,
-        builder: (builderContext, submissions, _) {
+      body: ListenableBuilder(
+        listenable: Listenable.merge([
+          AppStorageService.instance.submissionsNotifier,
+          ClickTracker.version,
+        ]),
+        builder: (builderContext, _) {
+          final submissions =
+              AppStorageService.instance.submissionsNotifier.value;
           final pending = submissions
               .where((s) => s.status == 'pending')
               .toList();
@@ -1626,6 +1901,38 @@ class _AdminPageState extends State<AdminPage> {
                             ),
                           ],
                         ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.place_outlined),
+                          label: Text(
+                            pointFromLink(sub.mapsUrl) == null
+                                ? 'Tambahkan pin lokasi'
+                                : 'Periksa pin lokasi',
+                          ),
+                          onPressed: () async {
+                            final link = await _pickPlace(
+                              context,
+                              sub.name,
+                              sub.address,
+                              sub.mapsUrl,
+                              admin: true,
+                            );
+                            if (!mounted || link == null) return;
+                            try {
+                              await AppStorageService.instance
+                                  .updateSubmissionPin(sub.id, link);
+                            } catch (e) {
+                              if (mounted) {
+                                showTopToast(
+                                  this.context,
+                                  cloudError(e),
+                                  backgroundColor: Colors.red,
+                                  icon: Icons.error_outline,
+                                );
+                              }
+                              return;
+                            }
+                          },
+                        ),
                         const SizedBox(height: 12),
                         Row(
                           children: [
@@ -1638,8 +1945,20 @@ class _AdminPageState extends State<AdminPage> {
                                   ),
                                 ),
                                 onPressed: () async {
-                                  await AppStorageService.instance
-                                      .approveSubmission(sub.id);
+                                  try {
+                                    await AppStorageService.instance
+                                        .approveSubmission(sub.id);
+                                  } catch (e) {
+                                    if (mounted) {
+                                      showTopToast(
+                                        this.context,
+                                        cloudError(e),
+                                        backgroundColor: Colors.red,
+                                        icon: Icons.error_outline,
+                                      );
+                                    }
+                                    return;
+                                  }
                                   if (!mounted) return;
                                   setState(() {});
                                   showSuccess(
@@ -1693,7 +2012,7 @@ class _AdminPageState extends State<AdminPage> {
 
               const SizedBox(height: 20),
               Text(
-                '${_tr('Katalog Tempat Makan', 'Catalog Places', 'Katalog Tempat Tuang')} • ${dummyRestaurants.length}',
+                '${_tr('Katalog Tempat Makan', 'Catalog Places', 'Katalog Tempat Tuang')} • ${ClickTracker.restaurants.length}',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 16,
@@ -1701,7 +2020,7 @@ class _AdminPageState extends State<AdminPage> {
                 ),
               ),
               const SizedBox(height: 10),
-              for (final item in dummyRestaurants)
+              for (final item in ClickTracker.restaurants)
                 Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   decoration: BoxDecoration(
@@ -1710,6 +2029,12 @@ class _AdminPageState extends State<AdminPage> {
                     border: Border.all(color: borderColor),
                   ),
                   child: ListTile(
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => RestaurantDetailPage(restaurant: item),
+                      ),
+                    ),
                     leading: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: AppImage(

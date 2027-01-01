@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../features/profile/edit_profile_page.dart';
 import 'app_image.dart';

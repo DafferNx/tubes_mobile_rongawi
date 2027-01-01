@@ -16,6 +16,19 @@ class RegisterPage extends StatefulWidget {
 }
 
 class _RegisterPageState extends State<RegisterPage> {
+  bool _busy = false;
+  Future<void> _submit(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
   final _formKey = GlobalKey<FormState>();
 
   final TextEditingController _nameController = TextEditingController();
@@ -87,6 +100,7 @@ class _RegisterPageState extends State<RegisterPage> {
         icon: Icons.check_circle,
       );
 
+      if (ModalRoute.of(context)?.isCurrent != true) return;
       Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
         MaterialPageRoute(builder: (context) => const MainScaffold()),
         (route) => false,
@@ -513,7 +527,7 @@ class _RegisterPageState extends State<RegisterPage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    onPressed: _prosesRegister,
+                    onPressed: _busy ? null : () => _submit(_prosesRegister),
                     child: Text(
                       _tr('Daftar Akun', 'Create Account', 'Daptar Akun'),
                       style: const TextStyle(
